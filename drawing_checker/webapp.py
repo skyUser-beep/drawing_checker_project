@@ -10,6 +10,7 @@ from .models import Finding
 from .report import build_html
 from .review import ReviewStore
 from .ui import shell, esc
+import html
 
 DATA_DIR = os.environ.get("DC_DATA_DIR", "data")
 ACCEPT = ".dxf,.dwg,.pdf,.jpg,.jpeg,.png,.tif,.tiff,.bmp"
@@ -63,7 +64,7 @@ def create_app(data_dir=DATA_DIR):
         e, _ = run_summary(run)
         return f"<span class='pill err'>{e} open error{'s' if e != 1 else ''}</span>" if e else "<span class='pill warn'>Review pending</span>"
 
-    # ---------- errors: friendly page for browsers, JSON for the API
+    # errors: friendly page for browsers, JSON for the API
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
         """Return API JSON errors or a readable browser error page."""
@@ -74,7 +75,7 @@ def create_app(data_dir=DATA_DIR):
                 f"<a class='btn primary' href='/'>Back to upload</a></div>")
         return HTMLResponse(shell("Error", body), status_code=exc.status_code)
 
-    # ---------- home
+    # home
     @app.get("/", response_class=HTMLResponse)
     def home():
         """Show the upload form, category choices, and recent runs."""
@@ -196,57 +197,324 @@ def create_app(data_dir=DATA_DIR):
             return JSONResponse({"detail": str(e)}, status_code=400)
         return {"ok": True}
 
-    # ---------- runs
+    # runs
     @app.get("/runs", response_class=HTMLResponse)
     def runs():
-        """List recent verification runs and their review status."""
         rows = ""
-        for r in store.list_runs():
-            run = store.get_run(r[0]); e, w = run_summary(run)
-            rows += (f"<tr><td><a href='/run/{r[0]}'><b>{esc(r[1])}</b></a></td><td><span class='pill'>{esc(r[2])}</span></td>"
-                     f"<td><span class='pill err'>{e}</span> <span class='pill warn'>{w}</span></td><td>{status_pill(run)}</td>"
-                     f"<td style='color:var(--muted)'>{_fmt_time(r[3])}</td><td><a class='btn sm' href='/run/{r[0]}'>Open</a></td></tr>")
-        table = (f"<div class='card scroll-x' style='padding:6px'><table><thead><tr><th>Drawing</th><th>Category</th>"
-                 f"<th>Open errors / warnings</th><th>Status</th><th>Checked</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>"
-                 if rows else "<div class='card empty'>No runs yet. <a href='/'>Verify your first drawing</a>.</div>")
-        return page("Runs", f"<h1>Runs</h1><p class='lead'>Every verification and its review status.</p>{table}", "runs")
 
-    # ---------- approved history
+        for r in store.list_runs():
+            rows += f"""
+            <tr>
+                <td><a href="/run/{r[0]}">#{r[0]}</a></td>
+                <td>{html.escape(r[1])}</td>
+                <td>{html.escape(r[2])}</td>
+                <td>{html.escape(r[4] or 'pending')}</td>
+                <td>
+                    <form action="/runs/{r[0]}/delete" method="post"
+                          onsubmit="return confirm('Delete this run?')">
+                        <button type="submit">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            """
+
+        body = f"""
+        <div class="card">
+            <h2>Recent Runs</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Run</th>
+                        <th>File</th>
+                        <th>Category</th>
+                        <th>Sign-off</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows}
+                </tbody>
+            </table>
+        </div>
+        """
+
+        return page("Recent Runs", body, active="runs")
+
+    @app.post("/runs/{run_id}/delete")
+    def delete_run(run_id: int):
+
+        run = store.get_run(run_id)
+
+        if not run:
+            raise HTTPException(404, "Run not found")
+
+        source = store.delete_run(run_id)
+
+        # Delete the uploaded file only if no other run uses it.
+        if source:
+            source_path = os.path.abspath(source)
+            upload_path = os.path.abspath(up_dir)
+
+            if os.path.commonpath([upload_path, source_path]) == upload_path:
+                still_used = store.con.execute(
+                    "SELECT 1 FROM runs WHERE source=? LIMIT 1",
+                    (source,)
+                ).fetchone()
+
+                if not still_used and os.path.isfile(source_path):
+                    os.remove(source_path)
+
+        return RedirectResponse("/runs", status_code=303)
+
+    # approved history
     @app.get("/history", response_class=HTMLResponse)
     def history():
-        """Show approved drawing IDs and the DXF upload form."""
+        """Show and manage approved drawing references."""
         db = HistoryDB(hist_path)
-        rows = "".join(f"<tr><td><b>{esc(r[0])}</b></td><td><span class='pill'>{esc(r[1])}</span></td>"
-                       f"<td><span class='pill ok'>approved</span></td></tr>"
-                       for r in db.con.execute("SELECT id,category FROM drawings WHERE approved=1 ORDER BY id"))
-        cat_opts = "".join(f"<option value='{k}'>{t}</option>" for k, t, _ in CATEGORIES)
-        table = (f"<div class='card scroll-x' style='padding:6px'><table><thead><tr><th>Drawing ID</th><th>Category</th><th>Status</th>"
-                 f"</tr></thead><tbody>{rows}</tbody></table></div>" if rows else
-                 "<div class='card empty'>No approved drawings yet. Add some above. The history check needs at least 3 similar ones.</div>")
-        body = f"""<h1>Approved drawings</h1>
-<p class='lead'>Drawings you trust. New drawings are compared against these. Only add drawings that were reviewed and released.</p>
-<form class='card' action='/history/add' method='post' enctype='multipart/form-data'>
- <h2>Add an approved drawing (DXF)</h2>
- <div style='display:grid;grid-template-columns:2fr 1.2fr 1fr;gap:10px;align-items:end' class='hform'>
-  <div><label class='hint'>DXF file</label><input type='file' name='file' accept='.dxf' required></div>
-  <div><label class='hint'>Drawing ID</label><input name='drawing_id' placeholder='e.g. BRK-001' required></div>
-  <div><label class='hint'>Category</label><select name='category'>{cat_opts}</select></div>
- </div><button class='btn primary' style='margin-top:14px'>Add as approved</button></form>
-<h3>Library ({len(rows.split('<tr>')) - 1 if rows else 0})</h3>{table}"""
-        return page("Approved drawings", body, "history")
+
+        drawings = db.con.execute(
+            "SELECT id, category FROM drawings WHERE approved=1 ORDER BY id"
+        ).fetchall()
+
+        category_labels = {k: t for k, t, _ in CATEGORIES}
+        category_counts = {k: 0 for k, _, _ in CATEGORIES}
+
+        for drawing_id, category in drawings:
+            if category in category_counts:
+                category_counts[category] += 1
+
+        total_drawings = len(drawings)
+        total_categories = sum(1 for count in category_counts.values() if count > 0)
+
+        cat_opts = "".join(
+            f"<option value='{esc(k)}'>{esc(t)}</option>"
+            for k, t, _ in CATEGORIES
+        )
+
+        rows = ""
+
+        for drawing_id, category in drawings:
+            safe_id = esc(drawing_id)
+            safe_category = esc(category)
+            category_name = esc(category_labels.get(category, category))
+
+            rows += f"""
+            <tr class="approved-row"
+                data-search="{safe_id.lower()}"
+                data-category="{safe_category}">
+                <td><strong>{safe_id}</strong></td>
+                <td><span class="pill">{category_name}</span></td>
+                <td><span class="pill ok">Approved</span></td>
+                <td>
+                    <form action="/history/delete" method="post"
+                          onsubmit="return confirm('Delete this approved drawing?')">
+                        <input type="hidden" name="drawing_id" value="{safe_id}">
+                        <button class="btn sm" type="submit">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            """
+
+        if rows:
+            table = f"""
+            <div class="card scroll-x" style="padding:6px">
+                <table id="approved-table">
+                    <thead>
+                        <tr>
+                            <th>Drawing ID</th>
+                            <th>Category</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>{rows}</tbody>
+                </table>
+                <div id="no-results" class="empty" hidden>
+                    No matching drawings found.
+                </div>
+            </div>
+            """
+        else:
+            table = """
+            <div class="card empty">
+                <h2>No approved drawings yet</h2>
+                <p>Add reviewed and released DXF drawings to build your reference library.</p>
+                <p class="hint">History comparison requires at least 3 similar approved drawings.</p>
+            </div>
+            """
+
+        body = f"""
+        <h1>Approved Drawing Library</h1>
+        <p class="lead">
+            Manage trusted engineering drawings used as references
+            for future drawing comparisons.
+        </p>
+
+        <div class="stats">
+            <div class="card">
+                <div class="hint">Total drawings</div>
+                <h2>{total_drawings}</h2>
+            </div>
+            <div class="card">
+                <div class="hint">Categories used</div>
+                <h2>{total_categories}</h2>
+            </div>
+            <div class="card">
+                <div class="hint">Approved references</div>
+                <h2>{total_drawings}</h2>
+            </div>
+        </div>
+
+        <form class="card" action="/history/add" method="post"
+              enctype="multipart/form-data">
+            <h2>Add an approved drawing</h2>
+            <p class="hint">
+                Only upload drawings that have been reviewed and released.
+            </p>
+
+            <div style="display:grid;grid-template-columns:2fr 1.2fr 1fr;gap:14px;align-items:end"
+                 class="hform">
+
+                <div>
+                    <label class="hint">DXF file</label>
+                    <input type="file" name="file" accept=".dxf" required>
+                </div>
+
+                <div>
+                    <label class="hint">Drawing ID</label>
+                    <input type="text" name="drawing_id"
+                           placeholder="e.g. BRK-001" required>
+                </div>
+
+                <div>
+                    <label class="hint">Category</label>
+                    <select name="category" required>
+                        {cat_opts}
+                    </select>
+                </div>
+            </div>
+
+            <button class="btn primary" style="margin-top:16px" type="submit">
+                Add as approved
+            </button>
+        </form>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;
+                    flex-wrap:wrap;gap:12px;margin:24px 0 12px">
+            <div>
+                <h2 style="margin:0">Drawing Library ({total_drawings})</h2>
+                <p class="hint">Search and manage your approved references.</p>
+            </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:14px">
+            <input type="text" id="drawing-search"
+                   placeholder="Search Drawing ID..."
+                   oninput="filterApproved()">
+
+            <select id="category-filter" onchange="filterApproved()">
+                <option value="">All categories</option>
+                {cat_opts}
+            </select>
+        </div>
+
+        {table}
+        """
+
+        script = """
+        function filterApproved() {
+            const search = document.getElementById('drawing-search').value.toLowerCase();
+            const category = document.getElementById('category-filter').value;
+            const table = document.getElementById('approved-table');
+            const noResults = document.getElementById('no-results');
+
+            if (!table) return;
+
+            let visible = 0;
+
+            table.querySelectorAll('.approved-row').forEach(row => {
+                const matchesSearch = row.dataset.search.includes(search);
+                const matchesCategory = !category || row.dataset.category === category;
+                const show = matchesSearch && matchesCategory;
+
+                row.style.display = show ? '' : 'none';
+
+                if (show) visible++;
+            });
+
+            if (noResults) {
+                noResults.hidden = visible !== 0;
+            }
+        }
+        """
+
+        return page("Approved drawings", body, "history", script)
 
     @app.post("/history/add")
-    async def history_add(file: UploadFile = File(...), drawing_id: str = Form(...), category: str = Form(...)):
-        """Temporarily store, extract, and add an approved DXF to history."""
+    async def history_add(
+        file: UploadFile = File(...),
+        drawing_id: str = Form(...),
+        category: str = Form(...)
+    ):
+        """Validate and add a reviewed DXF to approved history."""
+
+        drawing_id = drawing_id.strip()
+        category = category.strip()
+
+        if not drawing_id:
+            raise HTTPException(400, "Drawing ID is required.")
+
+        valid_categories = {k for k, _, _ in CATEGORIES}
+
+        if category not in valid_categories:
+            raise HTTPException(400, "Invalid drawing category.")
+
+        if os.path.splitext(file.filename or "")[1].lower() != ".dxf":
+            raise HTTPException(400, "Only DXF files are accepted.")
+
+        db = HistoryDB(hist_path)
+
+        existing = db.con.execute(
+            "SELECT 1 FROM drawings WHERE id=?",
+            (drawing_id,)
+        ).fetchone()
+
+        if existing:
+            raise HTTPException(
+                409,
+                f"Drawing ID '{drawing_id}' already exists. Use a different ID."
+            )
+
         with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as t:
+            temp_path = t.name
             shutil.copyfileobj(file.file, t)
+
         try:
-            HistoryDB(hist_path).add(drawing_id, category, extract(t.name, cfg["outline_layers"]))
+            data = extract(temp_path, cfg["outline_layers"])
+            db.add(drawing_id, category, data)
+
         except Exception as e:
             raise HTTPException(400, f"Could not read DXF: {e}")
+
         finally:
-            os.unlink(t.name)
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
+
         return RedirectResponse("/history", status_code=303)
+
+    @app.post("/history/delete")
+    def history_delete(drawing_id: str = Form(...)):
+        """Delete an approved drawing reference."""
+        db = HistoryDB(hist_path)
+
+        db.con.execute(
+            "DELETE FROM drawings WHERE id=? AND approved=1",
+            (drawing_id,)
+        )
+        db.con.commit()
+
+        return RedirectResponse("/history", status_code=303)
+
 
     return app
 

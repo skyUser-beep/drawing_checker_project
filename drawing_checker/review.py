@@ -39,6 +39,19 @@ class ReviewStore:
         return self.con.execute("SELECT id,filename,category,created,signoff FROM runs "
                                 "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
 
+    def delete_run(self, run_id):
+        run = self.get_run(run_id)
+        
+        if not run:
+            return None
+
+        source = run["source"]
+
+        self.con.execute("DELETE FROM runs WHERE id=?", (run_id,))
+        self.con.commit()
+
+        return source
+
     def update_finding(self, run_id, idx, status, note=""):
         """Update a finding's review status and optional engineer note."""
         run = self.get_run(run_id)
