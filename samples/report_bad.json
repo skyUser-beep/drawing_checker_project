@@ -1,0 +1,109 @@
+{
+  "file": "samples/bad.dxf",
+  "category": "bracket",
+  "units": "mm",
+  "title_block": {
+    "drawing_no": "BRK-NEW",
+    "revision": "02",
+    "scale": "1:1",
+    "units": "mm",
+    "material": ""
+  },
+  "findings": [
+    {
+      "severity": "ERROR",
+      "code": "R001",
+      "title": "Material not specified",
+      "message": "Title block field 'material' is missing or empty.",
+      "location": null,
+      "evidence": null,
+      "status": "open",
+      "note": ""
+    },
+    {
+      "severity": "ERROR",
+      "code": "G001",
+      "title": "Missing hole specification",
+      "message": "Hole Ø12 was detected but no diameter dimension or callout was found for it.",
+      "location": [
+        85.0,
+        30.0
+      ],
+      "evidence": "center=(85.0, 30.0), measured Ø12",
+      "status": "open",
+      "note": ""
+    },
+    {
+      "severity": "ERROR",
+      "code": "G002",
+      "title": "Dimension value overridden",
+      "message": "Dimension text reads '45' but the actual geometry measures 65.",
+      "location": [
+        52.5,
+        -29.775
+      ],
+      "evidence": "displayed=45, measured=65",
+      "status": "open",
+      "note": ""
+    },
+    {
+      "severity": "WARNING",
+      "code": "R003",
+      "title": "Tolerance information incomplete",
+      "message": "No general tolerance note (e.g. ISO 2768-m) and no individual dimension tolerances were found.",
+      "location": null,
+      "evidence": null,
+      "status": "open",
+      "note": ""
+    },
+    {
+      "severity": "WARNING",
+      "code": "R004",
+      "title": "Surface finish not specified",
+      "message": "Surface finish is required for the 'bracket' category.",
+      "location": null,
+      "evidence": null,
+      "status": "open",
+      "note": ""
+    },
+    {
+      "severity": "WARNING",
+      "code": "G004",
+      "title": "Hole too close to edge",
+      "message": "Hole Ø12 has an edge distance of 14.0; recommended >= 18.0 (1.5 x Ø).",
+      "location": [
+        20.0,
+        30.0
+      ],
+      "evidence": null,
+      "status": "open",
+      "note": ""
+    },
+    {
+      "severity": "WARNING",
+      "code": "G004",
+      "title": "Hole too close to edge",
+      "message": "Hole Ø12 has an edge distance of 9.0; recommended >= 18.0 (1.5 x Ø).",
+      "location": [
+        85.0,
+        30.0
+      ],
+      "evidence": null,
+      "status": "open",
+      "note": ""
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G005",
+      "title": "Holes not symmetric",
+      "message": "Two holes lie on one line but the left margin is 20.0 and the right margin is 15.0. If symmetry is a design requirement, please verify.",
+      "location": [
+        20.0,
+        30.0
+      ],
+      "evidence": null,
+      "status": "open",
+      "note": ""
+    }
+  ]
+}

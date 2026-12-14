@@ -1,0 +1,172 @@
+"""Extract DXF entities into the shared drawing data model."""
+import re
+import ezdxf
+from ezdxf import bbox as ezbbox
+from .models import DrawingData, DimInfo, CircleInfo, TextInfo
+
+INSUNITS = {0: "unitless", 1: "inch", 2: "foot", 4: "mm", 5: "cm", 6: "m"}
+DIMTYPES = {0: "linear", 1: "aligned", 2: "angular", 3: "diameter",
+            4: "radius", 5: "angular", 6: "ordinate"}
+
+# label patterns -> title block field. Add your own company labels here.
+TITLE_PATTERNS = {
+    "material": r"\b(?:MATERIAL|MATL|MAT'L|MAT)\b\.?\s*[:=]?\s*(.*)",
+    "drawing_no": r"\b(?:DRG|DWG|DRAWING|PART)\.?\s*(?:NO|NUMBER|NUM|#)\.?\s*[:=]?\s*(.*)",
+    "revision": r"\bREV(?:ISION)?\b\.?\s*[:=]?\s*(.*)",
+    "scale": r"\bSCALE\b\s*[:=]?\s*(.*)",
+    "units": r"\bUNITS?\b\s*[:=]?\s*(.*)",
+}
+_LABEL_ONLY = re.compile("|".join(f"(?:{p})" for p in TITLE_PATTERNS.values()), re.I)
+
+
+def _xy(v):
+    """Convert an ezdxf point-like value into a plain numeric coordinate pair."""
+    return (float(v[0]), float(v[1]))
+
+
+def _norm_tag(tag: str) -> str:
+    """Normalize common title-block attribute aliases to canonical field names."""
+    t = tag.lower().strip().replace(" ", "_").replace("-", "_")
+    aliases = {"matl": "material", "mat": "material", "drg_no": "drawing_no", "dwg_no": "drawing_no",
+               "drawing_number": "drawing_no", "part_no": "drawing_no", "rev": "revision"}
+    return aliases.get(t, t)
+
+
+def parse_title_block(texts):
+    """Extract canonical title-block values from CAD or OCR text."""
+    tb = {}
+    for t in texts:
+        if t.tag:
+            key = _norm_tag(t.tag)
+            if key in TITLE_PATTERNS:
+                tb[key] = t.text.strip()
+    pending = {}
+    for t in texts:
+        for line in t.text.splitlines():
+            for key, pat in TITLE_PATTERNS.items():
+                if key in tb:
+                    continue
+                m = re.search(pat, line.strip(), re.IGNORECASE)
+                if m:
+                    val = m.group(1).strip()
+                    if val:
+                        tb[key] = val
+                    else:
+                        pending[key] = t
+    # A blank title-block label may have its value in an adjacent cell; choose
+    # the nearest non-label text to the right on the same row or just below.
+    for key, label in pending.items():
+        if key in tb:
+            continue
+        best, best_d = None, None
+        for o in texts:
+            if o is label or not o.text.strip() or _LABEL_ONLY.search(o.text):
+                continue
+            dx, dy = o.pos[0] - label.pos[0], label.pos[1] - o.pos[1]
+            if (0 < dx <= 80 and abs(dy) <= 3) or (abs(dx) <= 3 and 0 < dy <= 8):
+                d = (dx ** 2 + dy ** 2) ** 0.5
+                if best is None or d < best_d:
+                    best, best_d = o, d
+        tb[key] = best.text.strip() if best else ""
+    return tb
+
+
+def _dim_has_tolerance(e):
+    """Check a DXF dimension style for tolerance or limit settings."""
+    try:
+        from ezdxf.entities import DimStyleOverride
+        o = DimStyleOverride(e)
+        return bool(o.get("dimtol", 0) or o.get("dimlim", 0))
+    except Exception:
+        return False
+
+
+def _collect_texts_from_block(insert, out, depth=0):
+    """Collect text nested in an INSERT block, up to the recursion limit."""
+    if depth > 3:
+        return
+    try:
+        for v in insert.virtual_entities():
+            t = v.dxftype()
+            if t == "TEXT":
+                out.append(TextInfo(v.dxf.text, _xy(v.dxf.insert)))
+            elif t == "MTEXT":
+                out.append(TextInfo(v.plain_text(), _xy(v.dxf.insert)))
+            elif t == "INSERT":
+                _collect_texts_from_block(v, out, depth + 1)
+    except Exception:
+        pass
+
+
+def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
+    """Read one DXF and normalize its entities into ``DrawingData``."""
+    doc = ezdxf.readfile(path)
+    msp = doc.modelspace()
+    data = DrawingData(path=path, dxf_path=path)
+    data.units = INSUNITS.get(doc.units, "unitless")
+    data.layers = [l.dxf.name for l in doc.layers]
+    outline = []
+    outline_set = {l.upper() for l in outline_layers}
+
+    def handle_text_like(e, t):
+        """Append supported text entities and block attributes to the data."""
+        if t == "TEXT":
+            data.texts.append(TextInfo(e.dxf.text, _xy(e.dxf.insert)))
+        elif t == "MTEXT":
+            data.texts.append(TextInfo(e.plain_text(), _xy(e.dxf.insert)))
+        elif t == "MULTILEADER":
+            try:
+                data.texts.append(TextInfo(e.context.mtext.default_content, _xy(e.context.mtext.insert)))
+            except Exception:
+                pass
+        elif t == "INSERT":
+            for a in e.attribs:
+                data.texts.append(TextInfo(a.dxf.text, _xy(a.dxf.insert), tag=a.dxf.tag))
+            _collect_texts_from_block(e, data.texts)
+
+    # Read model-space entities once, retaining CAD-native dimension values and
+    # collecting outline entities only from configured layers.
+    for e in msp:
+        t = e.dxftype()
+        try:
+            if t == "DIMENSION":
+                dtype = DIMTYPES.get(e.dimtype, "other")
+                try:
+                    m = e.get_measurement()
+                    m = float(m) if isinstance(m, (int, float)) else None
+                except Exception:
+                    m = None
+                txt = (e.dxf.get("text", "") or "").strip()
+                pos = e.dxf.get("text_midpoint", None) or e.dxf.get("defpoint", None)
+                kp = tuple(tuple(round(c, 3) for c in _xy(e.dxf.get(k)))
+                           for k in ("defpoint", "defpoint2", "defpoint3") if e.dxf.hasattr(k))
+                data.dims.append(DimInfo(dtype, m, txt or None,
+                                         _xy(pos) if pos is not None else None, kp,
+                                         _dim_has_tolerance(e) or bool(re.search(r"±|%%p|\+/-", txt or ""))))
+            elif t == "CIRCLE":
+                data.circles.append(CircleInfo(_xy(e.dxf.center), float(e.dxf.radius)))
+            elif t == "TOLERANCE":
+                data.fcf_count += 1
+            else:
+                handle_text_like(e, t)
+            if t in ("LINE", "LWPOLYLINE", "POLYLINE", "ARC") and e.dxf.layer.upper() in outline_set:
+                outline.append(e)
+        except Exception as ex:   # one bad entity must not fail the whole file
+            data.notes.append(f"Skipped {t}: {ex}")
+
+    # Title blocks often live in paper-space layouts rather than model space.
+    for layout in doc.layouts:
+        if layout.name.lower() == "model":
+            continue
+        for e in layout:
+            try:
+                handle_text_like(e, e.dxftype())
+            except Exception:
+                pass
+
+    if outline:
+        box = ezbbox.extents(outline)
+        if box.has_data:
+            data.bbox = (box.extmin.x, box.extmin.y, box.extmax.x, box.extmax.y)
+    data.title_block = parse_title_block(data.texts)
+    return data

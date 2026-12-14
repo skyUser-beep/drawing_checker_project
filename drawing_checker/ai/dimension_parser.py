@@ -1,0 +1,119 @@
+"""Parse dimension candidates and units from extracted drawing text."""
+
+import re
+
+from ..models import DimensionPrediction
+
+REVIEW_CONFIDENCE = 0.65
+_VALUE = r"(?:\d+(?:\.\d*)?|\.\d+)"
+_DIMENSION = re.compile(
+    rf"(?<![A-Za-z0-9.])"
+    rf"(?P<marker>Ø|⌀|%%c|DIA\.?|φ|R|RAD\.?)?\s*"
+    rf"(?P<value>{_VALUE})"
+    rf"(?:\s*(?P<tolerance>(?:(?:±|\+/-)\s*{_VALUE}|[+-]\s*{_VALUE}(?:\s*[+-]\s*{_VALUE})?)))?"
+    rf"\s*(?P<angle>°|DEG(?:REES)?)?"
+    rf"\s*(?P<unit>mm|cm|in(?:ches?)?|\"|')?"
+    rf"(?![A-Za-z0-9.]|/\s*{_VALUE})",
+    re.IGNORECASE,
+)
+_NON_DIMENSION_LINE = re.compile(
+    r"\b(?:DRG|DWG|DRAWING|PART|REV(?:ISION)?|MATERIAL|MATL|SCALE|"
+    r"UNITS?|SURFACE|FINISH|UNF|UNC|THREAD)\b",
+    re.IGNORECASE,
+)
+_GENERAL_TOLERANCE = re.compile(
+    r"\b(?:GENERAL\s+)?TOLERANCE\b.*\bISO\b|(?:\.?X{2,3})\s*:",
+    re.IGNORECASE,
+)
+_MILLIMETERS = re.compile(
+    r"\b(?:UNITS?\s*[:=]?\s*|DIMENSIONS?\s+(?:ARE\s+)?(?:IN\s+)?)"
+    r"(?:MILLIMETERS?|MILLIMETRES?|MM)\b",
+    re.IGNORECASE,
+)
+_INCHES = re.compile(
+    r"\b(?:UNITS?\s*[:=]?\s*|DIMENSIONS?\s+(?:ARE\s+)?(?:IN\s+)?)"
+    r"(?:INCH(?:ES)?|IN)\b",
+    re.IGNORECASE,
+)
+_COUNT_PREFIX = re.compile(r"\d+(?:\.\d+)?\s*[xX]\s*$")
+
+
+def _unit(value, default_unit):
+    """Normalize common unit spellings while preserving an available default."""
+    if not value:
+        return default_unit
+    normalized = value.lower()
+    if normalized in ('"', "'", "in", "inch", "inches"):
+        return "inch"
+    return normalized
+
+
+def infer_drawing_unit(texts, title_block=None):
+    """Find a unit stated in the title block or drawing notes."""
+    stated = (title_block or {}).get("units", "").strip()
+    if stated:
+        normalized = _unit(stated, None)
+        if normalized in ("mm", "cm", "inch"):
+            return normalized
+    content = "\n".join(info.text for info in texts)
+    if _MILLIMETERS.search(content):
+        return "mm"
+    if _INCHES.search(content):
+        return "inch"
+    return None
+
+
+def parse_dimensions(texts, default_unit=None):
+    """Parse dimension candidates while ignoring ordinary identifiers."""
+    predictions = []
+    for text_info in texts:
+        text = text_info.text
+        if _NON_DIMENSION_LINE.search(text) or _GENERAL_TOLERANCE.search(text):
+            continue
+        for match in _DIMENSION.finditer(text):
+            marker = (match.group("marker") or "").upper()
+            angle = match.group("angle")
+            unit_text = match.group("unit")
+            tolerance_text = match.group("tolerance")
+            prefix = text[:match.start()]
+            if _COUNT_PREFIX.search(prefix) and not marker and not unit_text and not angle:
+                continue
+            # A bare number is accepted only when the whole line is numeric;
+            # this prevents revision codes and ordinary note text becoming dims.
+            if not (marker or angle or unit_text or tolerance_text):
+                if not re.fullmatch(r"[\s\d.,+-]+", text):
+                    continue
+            if marker in ("Ø", "⌀", "%%C", "DIA.", "DIA", "Φ"):
+                dtype = "diameter"
+            elif marker in ("R", "RAD.", "RAD"):
+                dtype = "radius"
+            elif angle:
+                dtype = "angular"
+            else:
+                dtype = "linear"
+            unit = "degrees" if dtype == "angular" else _unit(unit_text, default_unit)
+            bbox = text_info.bbox
+            location = (
+                ((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
+                if bbox
+                else text_info.pos
+            )
+            tolerance_value = (
+                re.search(_VALUE, tolerance_text).group(0)
+                if tolerance_text is not None else None
+            )
+            predictions.append(
+                DimensionPrediction(
+                    value=float(match.group("value")),
+                    unit=unit,
+                    dtype=dtype,
+                    raw_text=match.group(0).strip(),
+                    confidence=text_info.confidence,
+                    location=location,
+                    bbox=bbox,
+                    tolerance=(
+                        float(tolerance_value) if tolerance_value is not None else None
+                    ),
+                )
+            )
+    return predictions

@@ -1,0 +1,9 @@
+@echo off
+REM One-time setup. Use Python 3.11 or 3.12 for best package compatibility.
+python -m venv venv
+call venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install -r requirements-full.txt
+python -m drawing_checker make-sample
+echo.
+echo Setup done. Try:  run_gui.bat   or   run_web.bat

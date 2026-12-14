@@ -1,0 +1,130 @@
+"""Shared data records used throughout drawing extraction and review."""
+
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Tuple
+
+# Coordinates are floats because CAD uses drawing units while raster sources use pixels.
+Point = Tuple[float, float]
+
+
+@dataclass
+class Finding:
+    """A validation or AI-review item displayed to an engineer."""
+
+    severity: str            # ERROR | WARNING | SUGGESTION
+    code: str                # e.g. R001, G002, H001
+    title: str
+    message: str
+    location: Optional[Point] = None
+    evidence: Optional[str] = None
+    status: str = "open"     # open | accepted | rejected | not_applicable | corrected
+    note: str = ""
+    confidence: Optional[float] = None
+    issue_id: Optional[str] = None
+    suggested_verification: Optional[str] = None
+
+    def key(self) -> str:
+        """Build the key used to remember review decisions between runs."""
+        loc = f"{self.location[0]:.1f},{self.location[1]:.1f}" if self.location else "-"
+        return f"{self.code}|{loc}|{self.message[:60]}"
+
+    def to_dict(self):
+        """Return JSON-compatible finding fields for reports and SQLite storage."""
+        return {"severity": self.severity, "code": self.code, "title": self.title,
+                "message": self.message, "location": self.location,
+                "evidence": self.evidence, "status": self.status, "note": self.note,
+                "confidence": self.confidence, "issue_id": self.issue_id,
+                "suggested_verification": self.suggested_verification}
+
+
+@dataclass
+class DimInfo:
+    """A dimension entity extracted from CAD, with its geometry measurement."""
+
+    dtype: str               # linear, aligned, angular, diameter, radius, ordinate
+    measurement: Optional[float]
+    text_override: Optional[str]
+    pos: Optional[Point]
+    key_points: Tuple = ()
+    has_tolerance: bool = False
+
+
+@dataclass
+class CircleInfo:
+    """A CAD circle used by existing geometry checks and history comparison."""
+
+    center: Point
+    radius: float
+
+    @property
+    def diameter(self) -> float:
+        """Return the circle diameter in the source drawing's units."""
+        return round(self.radius * 2, 4)
+
+
+@dataclass
+class TextInfo:
+    """Extracted text with its origin and optional OCR confidence/bounding box."""
+
+    text: str
+    pos: Point
+    tag: Optional[str] = None
+    confidence: Optional[float] = None
+    bbox: Optional[Tuple[float, float, float, float]] = None
+
+
+@dataclass(frozen=True)
+class DimensionPrediction:
+    """A parsed dimension-like text candidate, not an asserted design value."""
+
+    value: float
+    unit: Optional[str]
+    dtype: str
+    raw_text: str
+    confidence: Optional[float]
+    location: Point
+    bbox: Optional[Tuple[float, float, float, float]]
+    tolerance: Optional[float] = None
+
+    def to_dict(self):
+        """Return the candidate fields in an export-friendly shape."""
+        return {
+            "value": self.value,
+            "unit": self.unit,
+            "type": self.dtype,
+            "raw_text": self.raw_text,
+            "confidence": self.confidence,
+            "location": self.location,
+            "bbox": self.bbox,
+            "tolerance": self.tolerance,
+        }
+
+
+@dataclass
+class DrawingData:
+    """Normalized drawing content shared across all supported input formats."""
+
+    path: str
+    source: str = "dxf"                 # dxf | pdf | image
+    dxf_path: Optional[str] = None      # DXF read directly or produced by DWG conversion
+    units: str = "unitless"
+    layers: List[str] = field(default_factory=list)
+    dims: List[DimInfo] = field(default_factory=list)
+    circles: List[CircleInfo] = field(default_factory=list)
+    texts: List[TextInfo] = field(default_factory=list)
+    fcf_count: int = 0                  # GD&T feature control frames (TOLERANCE entities)
+    title_block: Dict[str, str] = field(default_factory=dict)
+    bbox: Optional[Tuple[float, float, float, float]] = None
+    notes: List[str] = field(default_factory=list)   # extraction and input notes
+    preview_png_b64: Optional[str] = None            # PDF or raster preview
+    image_size: Optional[Tuple[int, int]] = None
+    preview_size: Optional[Tuple[int, int]] = None
+    dimension_predictions: List[DimensionPrediction] = field(default_factory=list)
+    dimension_associations: List[Dict[str, object]] = field(default_factory=list)
+    image_geometry: Dict[str, object] = field(default_factory=dict)
+    symbol_predictions: List[Dict[str, object]] = field(default_factory=list)
+
+    @property
+    def all_text(self) -> str:
+        """Join extracted text for rules that search drawing-wide notes."""
+        return "\n".join(t.text for t in self.texts)

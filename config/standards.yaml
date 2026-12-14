@@ -1,0 +1,49 @@
+# Company standards - edit here, no code changes needed.
+allowed_units: [mm, inch]
+match_tolerance: 0.01          # dimension/geometry matching tolerance (drawing units)
+required_title_block: [material, drawing_no, revision, scale]
+
+general_tolerance_regex: 'ISO\s*2768|GENERAL TOLERANCE|UNLESS OTHERWISE|±|\+/-|%%p'
+surface_finish_regex: '\bRa\s*[\d.]+|SURFACE FINISH|ROUGHNESS|ISO\s*1302'
+heat_treatment_regex: 'HEAT TREAT|HARDEN|TEMPER|ANNEAL|HRC|CASE DEPTH'
+
+outline_layers: ['OUTLINE', '0', 'VISIBLE']
+
+categories:
+  bracket:
+    require_surface_finish: true
+    require_general_tolerance: true
+    require_heat_treatment: false
+    min_edge_distance_factor: 1.5   # hole edge to plate edge distance >= 1.5 x diameter
+  plate:
+    require_surface_finish: true
+    require_general_tolerance: true
+    require_heat_treatment: false
+    min_edge_distance_factor: 1.5
+  shaft:
+    require_surface_finish: true
+    require_general_tolerance: true
+    require_heat_treatment: true
+    require_gdt: true
+    min_edge_distance_factor: 0
+  gear:
+    require_surface_finish: true
+    require_general_tolerance: true
+    require_heat_treatment: true
+    require_gdt: true
+    min_edge_distance_factor: 0
+  frame:
+    require_surface_finish: false
+    require_general_tolerance: true
+    require_heat_treatment: false
+    min_edge_distance_factor: 1.5
+  default:
+    require_surface_finish: false
+    require_general_tolerance: true
+    require_heat_treatment: false
+    min_edge_distance_factor: 0
+
+history:
+  top_k: 5
+  min_refs: 3                 # minimum similar approved drawings required before flagging
+  size_similarity: 0.25       # bounding box within 25% = similar

@@ -1,0 +1,362 @@
+"""Render HTML reports and drawing previews for checker results."""
+import html, json
+from pathlib import Path
+import ezdxf
+from ezdxf import path as ezpath
+from datetime import datetime
+from .ui import shell, esc
+from .ai.dimension_parser import REVIEW_CONFIDENCE
+
+COLORS = {"ERROR": "#d93025", "WARNING": "#e8a200", "SUGGESTION": "#1a73e8"}
+RESOLVED = ("accepted", "corrected", "not_applicable", "rejected")
+
+
+def render_svg(dxf_path, findings, highlight=None, max_height="560px", standalone=False):
+    """Render a DXF preview and mark findings that have locations."""
+    doc = ezdxf.readfile(dxf_path)
+    msp = doc.modelspace()
+    shapes, xs, ys = [], [], []
+
+    def add_poly(pts, stroke="#222"):
+        """Store a flattened DXF path as a polyline for later SVG rendering."""
+        pts = [(p[0], p[1]) for p in pts]
+        if len(pts) < 2:
+            return
+        xs.extend(p[0] for p in pts); ys.extend(p[1] for p in pts)
+        shapes.append(("poly", pts, stroke))
+
+    def handle(e):
+        """Convert supported DXF entities and nested dimension graphics to shapes."""
+        t = e.dxftype()
+        if t in ("LINE", "ARC", "CIRCLE", "LWPOLYLINE", "POLYLINE", "ELLIPSE", "SPLINE"):
+            try:
+                p = ezpath.make_path(e)
+                add_poly(list(p.flattening(0.2)), "#888" if "CENTER" in e.dxf.layer.upper() else "#222")
+            except Exception:
+                pass
+        elif t in ("TEXT", "MTEXT"):
+            txt = e.dxf.text if t == "TEXT" else e.plain_text()
+            ins = e.dxf.insert
+            h = e.dxf.get("height", None) or e.dxf.get("char_height", 2.5)
+            xs.append(ins.x); ys.append(ins.y)
+            shapes.append(("text", (ins.x, ins.y), txt.replace("\n", " "), float(h)))
+        elif t == "DIMENSION":
+            try:
+                for v in e.virtual_entities():
+                    if v.dxftype() == "LINE":
+                        add_poly([v.dxf.start, v.dxf.end], "#2a7")
+                    elif v.dxftype() in ("TEXT", "MTEXT"):
+                        handle(v)
+            except Exception:
+                pass
+        elif t == "INSERT":
+            try:
+                for v in e.virtual_entities():
+                    handle(v)
+            except Exception:
+                pass
+
+    for e in msp:
+        handle(e)
+    if not xs:
+        return "<p>Preview unavailable</p>"
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    pad = max(x1 - x0, y1 - y0) * 0.08 + 5
+    W, H = x1 - x0 + 2 * pad, y1 - y0 + 2 * pad
+    fx = lambda x: x - x0 + pad
+    fy = lambda y: y1 - y + pad
+    if standalone:   # for the desktop viewer: fixed size, white background
+        out = [f'<svg viewBox="0 0 {W:.1f} {H:.1f}" width="{W*6:.0f}" height="{H*6:.0f}" '
+               f'xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="{W:.1f}" height="{H:.1f}" fill="#fff"/>']
+    else:
+        mh = "" if max_height in (None, "none") else f"max-height:{max_height};"
+        out = [f'<svg viewBox="0 0 {W:.1f} {H:.1f}" xmlns="http://www.w3.org/2000/svg" '
+               f'style="width:100%;{mh}background:#fff">']
+    for s in shapes:
+        if s[0] == "poly":
+            pts = " ".join(f"{fx(x):.2f},{fy(y):.2f}" for x, y in s[1])
+            out.append(f'<polyline points="{pts}" fill="none" stroke="{s[2]}" stroke-width="0.35"/>')
+        else:
+            (x, y), txt, h = s[1], s[2], s[3]
+            out.append(f'<text x="{fx(x):.2f}" y="{fy(y):.2f}" font-size="{h:.2f}" '
+                       f'fill="#333">{html.escape(txt)}</text>')
+    for i, f in enumerate(findings, 1):
+        if not f.location:
+            continue
+        c = COLORS[f.severity]
+        on = highlight is None or highlight == i - 1
+        op = 1 if on else 0.25
+        r = pad * (0.55 if highlight == i - 1 else 0.35)
+        sw = 1.6 if highlight == i - 1 else 0.8
+        out.append(f'<g class="mk" id="m{i - 1}" opacity="{op}"><circle cx="{fx(f.location[0]):.2f}" cy="{fy(f.location[1]):.2f}" '
+                   f'r="{r:.2f}" fill="none" stroke="{c}" stroke-width="{sw}"/>'
+                   f'<text x="{fx(f.location[0]) + pad*0.4:.2f}" y="{fy(f.location[1]) - pad*0.4:.2f}" '
+                   f'font-size="{pad*0.4:.2f}" fill="{c}" font-weight="bold">#{i}</text></g>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+STATUS_LABEL = {"open": "Open", "accepted": "Accepted", "rejected": "Rejected",
+                "corrected": "Corrected", "not_applicable": "Not applicable"}
+SEV_CLASS = {"ERROR": "err", "WARNING": "warn", "SUGGESTION": "info"}
+SRC_LABEL = {"dxf": "DXF", "pdf": "PDF", "image": "Image (OCR)"}
+
+_JS = """
+const RUN=__RUN__;const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const LABEL=__LABELS__;let zoom=1,flt='all';
+function setZoom(z){zoom=Math.max(.5,Math.min(6,z));const v=$('#vi');v.classList.remove('fit');v.style.width=(zoom*100)+'%'}
+function fit(){zoom=1;const v=$('#vi');v.classList.add('fit');v.style.width='100%'}
+function select(i,scroll){$$('.fnd').forEach(e=>e.classList.toggle('sel',+e.dataset.i===i));
+ const svg=$('#vi svg');if(!svg)return;svg.classList.toggle('has-hl',i!==null);
+ $$('.mk').forEach(m=>m.classList.toggle('hl',m.id==='m'+i));
+ const m=$('#m'+i);if(m&&scroll)m.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'})}
+function filter(f){flt=f;$$('.tab').forEach(t=>t.classList.toggle('on',t.dataset.f===f));apply()}
+function apply(){let n=0;$$('.fnd').forEach(e=>{const ok=flt==='all'||(flt==='open'?e.dataset.status==='open':e.dataset.sev===flt);
+ e.style.display=ok?'':'none';if(ok)n++});$('#none').style.display=n?'none':''}
+function recount(){const c={ERROR:0,WARNING:0,SUGGESTION:0};let done=0,n=0;
+ $$('.fnd').forEach(e=>{n++;if(e.dataset.status==='open')c[e.dataset.sev]++;else done++});
+ $('#nE').textContent=c.ERROR;$('#nW').textContent=c.WARNING;$('#nS').textContent=c.SUGGESTION;
+ $('#pr').style.width=(n?done/n*100:100)+'%';$('#prt').textContent=done+' of '+n+' resolved';
+ const st=$('#state');if(st&&!st.dataset.signed){st.className='pill '+(c.ERROR?'err':'warn');
+  st.textContent=c.ERROR?('Not ready: '+c.ERROR+' open error'+(c.ERROR>1?'s':'')):'Ready for sign-off'}
+ const b=$('#signbtn');if(b){b.disabled=c.ERROR>0;$('#signhint').textContent=c.ERROR>0?
+  c.ERROR+' error(s) still open. Resolve them to enable sign-off.':'All errors resolved. Enter your name and sign off.'}}
+async function setStatus(i,s){if(RUN===null)return;let note='';
+ if(s==='corrected'){note=prompt('Enter the corrected reading or symbol:');if(note===null)return}
+ const r=await fetch('/api/run/'+RUN+'/finding/'+i,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:s,note})});
+ if(!r.ok){toast((await r.json()).detail||'Failed','err');return}
+ const e=$('#f'+i);e.dataset.status=s;e.querySelector('.stp').textContent=LABEL[s];
+ let rn=e.querySelector('.review-note');if(note){if(!rn){rn=document.createElement('div');rn.className='ev review-note';e.appendChild(rn)}rn.textContent='Reviewer correction: '+note}else if(rn)rn.remove();
+ e.querySelectorAll('.seg button:not(.ro)').forEach(b=>b.classList.toggle('on',b.dataset.s===s));recount();apply();toast('Marked as '+LABEL[s])}
+async function signOff(){const r=await fetch('/api/run/'+RUN+'/signoff',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({engineer:$('#eng').value})});
+ if(r.ok){location.reload()}else{toast((await r.json()).detail||'Failed','err')}}
+$$('.mk').forEach(m=>m.addEventListener('click',()=>{const i=+m.id.slice(1);select(i);$('#f'+i).scrollIntoView({block:'center',behavior:'smooth'})}));
+$$('.fnd header').forEach(h=>h.addEventListener('click',()=>select(+h.parentElement.dataset.i,true)));
+$('#vp').addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();setZoom(zoom*(e.deltaY<0?1.15:1/1.15))}},{passive:false});
+recount();apply();
+"""
+
+
+def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
+    """Build a report page from drawing data and findings."""
+    interactive = run_id is not None
+    n = len(findings)
+    open_by = {k: sum(f.severity == k and f.status == "open" for f in findings) for k in COLORS}
+    done = sum(f.status != "open" for f in findings)
+
+    # DXF is vector-rendered; image/PDF previews use their embedded raster data.
+    if data.source in ("pdf", "image") and data.preview_png_b64:
+        image = f"<img alt='Drawing preview' src='data:image/png;base64,{data.preview_png_b64}'/>"
+        if (
+            data.source == "image"
+            and data.image_size
+            and (data.dimension_predictions or data.symbol_predictions)
+        ):
+            width, height = data.image_size
+            marks = []
+            for prediction in data.dimension_predictions:
+                if not prediction.bbox:
+                    continue
+                x0, y0, x1, y1 = prediction.bbox
+                color = "#d93025" if (
+                    prediction.confidence is not None
+                    and prediction.confidence < REVIEW_CONFIDENCE
+                ) else "#188038"
+                marks.append(
+                    f"<rect x='{x0:.2f}' y='{y0:.2f}' width='{max(1, x1-x0):.2f}' "
+                    f"height='{max(1, y1-y0):.2f}' fill='none' stroke='{color}' "
+                    "stroke-width='3'/>"
+                )
+            for prediction in data.symbol_predictions:
+                x0, y0, x1, y1 = prediction["bbox"]
+                marks.append(
+                    f"<rect x='{x0:.2f}' y='{y0:.2f}' width='{max(1, x1-x0):.2f}' "
+                    f"height='{max(1, y1-y0):.2f}' fill='none' stroke='#7f56d9' "
+                    "stroke-width='3'/>"
+                )
+            if marks:
+                overlay = (
+                    f"<svg viewBox='0 0 {width} {height}' preserveAspectRatio='none' "
+                    "aria-label='Detected dimension text locations'>"
+                    + "".join(marks) + "</svg>"
+                )
+                image = f"<div class='drawing-overlay'>{image}{overlay}</div>"
+        preview = image
+    elif data.source == "dxf" and data.dxf_path:
+        preview = render_svg(data.dxf_path, findings, max_height="none")
+    else:
+        preview = "<div class='empty'>Preview unavailable</div>"
+
+    
+    # ---- OCR extracted text (image input only)
+    ocr_section = ""
+
+    if data.source == "image":
+        if data.texts:
+            ocr_rows = "".join(
+                f"<li>{html.escape(t.text)}</li>"
+                for t in data.texts
+            )
+        else:
+            ocr_rows = "<li>No text detected in image.</li>"
+
+        associations_by_dimension = {}
+        for association in data.dimension_associations:
+            associations_by_dimension.setdefault(
+                association["dimension_index"], []
+            ).append(association)
+        dimension_rows = "".join(
+            "<tr>"
+            f"<td>{esc(f'{d.value:g}')}</td><td>{esc(d.unit or 'unspecified')}</td>"
+            f"<td>{esc(d.dtype)}</td>"
+            f"<td>{esc(f'{d.confidence:.2f}' if d.confidence is not None else 'n/a')}</td>"
+            f"<td>{esc(', '.join(str(a['line_index'] + 1) for a in associations_by_dimension.get(i, [])) or 'none')}</td>"
+            "</tr>"
+            for i, d in enumerate(data.dimension_predictions)
+        ) or "<tr><td colspan='5'>No dimension-like values detected.</td></tr>"
+        geometry = data.image_geometry
+        geometry_summary = ""
+        if geometry:
+            geometry_summary = (
+                "<h3>Image geometry candidates</h3>"
+                f"<p>{len(geometry.get('lines', []))} line segments, "
+                f"{len(geometry.get('circles', []))} circles, "
+                f"{len(geometry.get('arcs', []))} arc candidates, "
+                f"{len(geometry.get('polygons', []))} polygons, "
+                f"{len(geometry.get('slots', []))} slot candidates, and "
+                f"{len(geometry.get('symmetry_candidates', []))} symmetry candidates detected.</p>"
+                "<div class='hint'>Geometry is pixel-based and uncalibrated. "
+                "It is not a source of exact engineering measurements.</div>"
+            )
+        association_note = ""
+        if data.dimension_associations:
+            association_note = (
+                "<div class='hint'>Nearby-line associations are proximity-only candidates, "
+                "not proof that a line defines a dimension.</div>"
+            )
+        symbol_rows = "".join(
+            "<tr>"
+            f"<td>{esc(prediction['class'])}</td>"
+            f"<td>{float(prediction['confidence']):.2f}</td>"
+            "</tr>"
+            for prediction in data.symbol_predictions
+        )
+        symbol_summary = ""
+        if symbol_rows:
+            symbol_summary = (
+                "<h3>Local model symbol candidates</h3>"
+                "<div class='scroll-x'><table><thead><tr><th>Class</th><th>Confidence</th>"
+                f"</tr></thead><tbody>{symbol_rows}</tbody></table></div>"
+            )
+        ocr_section = f"""
+        <div class="card">
+            <h2>OCR Extracted Text</h2>
+            <ul>{ocr_rows}</ul>
+            <h3>Dimension candidates</h3>
+            <div class="scroll-x"><table><thead><tr><th>Value</th><th>Unit</th>
+            <th>Type</th><th>OCR confidence</th><th>Nearby line</th></tr></thead><tbody>{dimension_rows}</tbody></table></div>
+            <div class="hint">Green boxes indicate parsed candidates; red boxes indicate low OCR confidence.
+            OCR confidence measures text recognition, not engineering correctness.</div>
+            {geometry_summary}
+            {association_note}
+            {symbol_summary}
+        </div>
+        """
+
+    # Static and interactive reports share finding cards; only persisted web
+    # runs include review action buttons.
+    cards = []
+    for i, f in enumerate(findings):
+        ev = f"<div class='ev'>{esc(f.evidence)}</div>" if f.evidence else ""
+        reviewer_note = (
+            f"<div class='ev review-note'>Reviewer correction: {esc(f.note)}</div>"
+            if f.note else ""
+        )
+        conf = (
+            f"<div class='ev'>Confidence: {f.confidence:.2f}</div>"
+            if f.confidence is not None else ""
+        )
+        guidance = (
+            f"<div class='hint'>{esc(f.suggested_verification)}</div>"
+            if f.suggested_verification else ""
+        )
+        seg = ""
+        if interactive:
+            btns = "".join(f"<button data-s='{s}' class='{'ro' if s == 'open' else ('on' if f.status == s else '')}' onclick=\"setStatus({i},'{s}')\">{lbl}</button>"
+                           for s, lbl in (("accepted", "Accept"), ("rejected", "Reject"), ("corrected", "Corrected"),
+                                          ("not_applicable", "Not applicable"), ("open", "Reopen")))
+            seg = f"<div class='seg'>{btns}</div>"
+        cards.append(
+            f"<article class='fnd' id='f{i}' data-i='{i}' data-sev='{f.severity}' data-status='{f.status}'>"
+            f"<header><span class='pill {SEV_CLASS[f.severity]}'>{f.severity}</span><span class='pill gray'>{esc(f.code)}</span>"
+            f"<h4>{esc(f.title)}</h4><span class='pill gray stp'>{STATUS_LABEL[f.status]}</span></header>"
+            f"<p>{esc(f.message)}</p>{ev}{conf}{guidance}{reviewer_note}{seg}</article>")
+    if not cards:
+        cards.append("<div class='card empty'>No issues found. Nice work.</div>")
+
+    # ---- title block + meta
+    missing = "<span class='pill err'>missing</span>"
+    tb_rows = "".join(
+        f"<dt>{esc(k.replace('_', ' ').title())}</dt><dd>{esc(v) if v else missing}</dd>"
+        for k, v in data.title_block.items()) or "<dt>Title block</dt><dd><span class='pill warn'>not detected</span></dd>"
+    meta = (f"<dt>Category</dt><dd>{esc(category)}</dd><dt>Input</dt><dd>{SRC_LABEL.get(data.source, data.source)}</dd>"
+            f"<dt>Units</dt><dd>{esc(data.units)}</dd><dt>Approved refs</dt><dd>{n_refs}</dd>"
+            f"<dt>Generated</dt><dd>{datetime.now():%Y-%m-%d %H:%M}</dd>")
+
+    # ---- sign-off
+    if signoff:
+        sign = f"<div class='banner ok'>Signed off by {esc(signoff)}. Final engineering approval recorded.</div>"
+        state = "<span id='state' data-signed='1' class='pill ok'>Signed off</span>"
+    else:
+        state = "<span id='state' class='pill warn'>Review pending</span>"
+        if interactive:
+            sign = ("<div class='signbox'><h3 style='margin-top:0'>Final engineering approval</h3>"
+                    "<div class='row'><input id='eng' placeholder='Engineer name'/>"
+                    "<button id='signbtn' class='btn primary' onclick='signOff()'>Sign off drawing</button></div>"
+                    "<div id='signhint' class='hint'></div></div>")
+        else:
+            sign = ("<div class='banner warn'>Final engineering approval: pending. This tool only recommends; "
+                    "the responsible engineer reviews and releases the drawing.</div>")
+
+    tabs = "".join(f"<button class='tab{' on' if f == 'all' else ''}' data-f='{f}' onclick=\"filter('{f}')\">{lbl}</button>"
+                   for f, lbl in (("all", f"All ({n})"), ("ERROR", "Errors"), ("WARNING", "Warnings"),
+                                  ("SUGGESTION", "Suggestions"), ("open", "Open only")))
+    pct = (done / n * 100) if n else 100
+    body = f"""
+<div class='runhead'><h1>{esc(Path(str(data.path)).name)}</h1><span class='pill'>{esc(category)}</span>
+<span class='pill gray'>{SRC_LABEL.get(data.source, data.source)}</span>{state}</div>
+<div class='stats'>
+ <div class='stat err'><div class='n' id='nE'>{open_by['ERROR']}</div><div class='l'>Open errors</div></div>
+ <div class='stat warn'><div class='n' id='nW'>{open_by['WARNING']}</div><div class='l'>Open warnings</div></div>
+ <div class='stat info'><div class='n' id='nS'>{open_by['SUGGESTION']}</div><div class='l'>Open suggestions</div></div>
+ <div class='stat'><div class='n' id='prt' style='font-size:18px;padding:6px 0'>{done} of {n} resolved</div>
+  <div class='progress'><i id='pr' style='width:{pct:.0f}%'></i></div></div>
+</div>
+<div class='layout'>
+ <section class='card sticky'>
+  <div class='pv-bar'><h2>Drawing preview</h2>
+   <button class='btn sm' onclick='setZoom(zoom/1.25)'>&minus;</button>
+   <button class='btn sm' onclick='fit()'>Fit</button>
+   <button class='btn sm' onclick='setZoom(zoom*1.25)'>+</button></div>
+  <div class='vp' id='vp'><div class='vp-inner fit' id='vi'>{preview}</div></div>
+  {ocr_section}
+  <div class='hint'>Click a marker or a finding to locate it. Ctrl + scroll to zoom.</div>
+ </section>
+ <section>
+  <div class='tabs'>{tabs}</div>
+  {''.join(cards)}
+  <div id='none' class='card empty' style='display:none'>Nothing in this filter.</div>
+  <div class='card' style='margin-top:16px'><h2>Title block</h2><dl class='kv'>{tb_rows}</dl>
+   <h3>Report details</h3><dl class='kv'>{meta}</dl>{sign}</div>
+ </section>
+</div>"""
+    script = _JS.replace("__RUN__", "null" if not interactive else str(int(run_id))).replace(
+        "__LABELS__", json.dumps(STATUS_LABEL))
+    return shell(f"Report - {Path(str(data.path)).name}", body, nav=interactive, script=script)
+
+
+def write_report(path, dxf_path, data, findings, n_refs, category):
+    """Write the generated HTML report to ``path`` using normalized results."""
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(build_html(data, findings, n_refs, category))

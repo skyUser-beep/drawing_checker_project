@@ -1,0 +1,3 @@
+# Optional local detector training/inference only. Use the CPU wheel index on Windows.
+torch>=2.2
+torchvision>=0.17
