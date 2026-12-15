@@ -6,6 +6,7 @@ from ezdxf import path as ezpath
 from datetime import datetime
 from .ui import shell, esc
 from .ai.dimension_parser import REVIEW_CONFIDENCE
+from .ai.image_validator import classifier_fallback_notice
 
 COLORS = {"ERROR": "#d93025", "WARNING": "#e8a200", "SUGGESTION": "#1a73e8"}
 RESOLVED = ("accepted", "corrected", "not_applicable", "rejected")
@@ -161,6 +162,19 @@ recount();apply();
 def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
     """Build a report page from drawing data and findings."""
     interactive = run_id is not None
+    validation_status = "not_checked"
+    if data.source == "image":
+        for note in data.notes:
+            if note.startswith("Image validation:"):
+                if "likely_drawing" in note:
+                    validation_status = "likely_drawing"
+                elif "not_engineering" in note:
+                    validation_status = "not_engineering"
+                elif "needs_review" in note:
+                    validation_status = "needs_review"
+                elif "insufficient_evidence" in note:
+                    validation_status = "insufficient_evidence"
+
     n = len(findings)
     open_by = {k: sum(f.severity == k and f.status == "open" for f in findings) for k in COLORS}
     done = sum(f.status != "open" for f in findings)
@@ -170,6 +184,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
         image = f"<img alt='Drawing preview' src='data:image/png;base64,{data.preview_png_b64}'/>"
         if (
             data.source == "image"
+            and validation_status == "likely_drawing"
             and data.image_size
             and (data.dimension_predictions or data.symbol_predictions)
         ):
@@ -208,6 +223,26 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
     else:
         preview = "<div class='empty'>Preview unavailable</div>"
 
+    if data.source == "image" and validation_status != "likely_drawing":
+        message = (
+            "This image does not appear to be a valid engineering drawing. "
+            "Please upload an engineering drawing."
+            if validation_status == "not_engineering" else
+            "The image could not be confidently identified as an engineering drawing. "
+            "Please review it manually. No drawing checks were run."
+        )
+        fallback_notice = classifier_fallback_notice(data.notes)
+        if fallback_notice:
+            message = f"{message} {fallback_notice}"
+        body = (
+            "<div class='card'><h1>Image screening</h1>"
+            f"<p class='lead'>{esc(message)}</p>{preview}</div>"
+        )
+        return shell(
+            f"Image screening - {Path(str(data.path)).name}",
+            body,
+            nav=interactive,
+        )
     
     # ---- OCR extracted text (image input only)
     ocr_section = ""

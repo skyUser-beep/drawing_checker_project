@@ -149,6 +149,12 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Verification failed", str(e)); return
         self.store.apply_remembered(os.path.basename(self.path), self.findings)
+        if self.data.source == "image" and self.findings and self.findings[0].code == "IMG001":
+            QMessageBox.warning(
+                self,
+                "Image screening",
+                self.findings[0].message,
+            )
         self.refresh_table(); self.draw(None)
         self.setWindowTitle(f"Drawing Checker - {os.path.basename(self.path)}")
 
@@ -228,6 +234,16 @@ class MainWindow(QMainWindow):
         """Persist the run and record engineer sign-off when no ERROR remains open."""
         if not self.data:
             return
+        if self.data.source == "image" and not any(
+            note.startswith("Image validation: likely_drawing")
+            for note in self.data.notes
+        ):
+            message = (
+                self.findings[0].message
+                if self.findings else
+                "Image validation is not confirmed. Manual review is required."
+            )
+            QMessageBox.warning(self, "Cannot sign off", message); return
         if any(f.severity == "ERROR" and f.status == "open" for f in self.findings):
             QMessageBox.warning(self, "Cannot sign off", "Resolve all ERROR findings first."); return
         name, ok = QInputDialog.getText(self, "Sign off", "Engineer name:")

@@ -6,6 +6,7 @@ from .extractor import parse_title_block
 from .ai.dimension_parser import infer_drawing_unit, parse_dimensions
 from .ai.dimension_association import associate_dimensions
 from .ai.geometry_detector import GeometryUnavailable, analyze_image
+from .ai.image_classifier import classifier_available
 from .ai.ocr_engine import recognize_text
 from .ai.image_validator import validate_drawing_image
 
@@ -76,32 +77,57 @@ def extract_image(path) -> DrawingData:
         max(1, round(img.width * preview_scale)),
         max(1, round(img.height * preview_scale)),
     )
-    
-    ocr_available = True
 
-    # OCR is optional for geometry-only viewing.
-    try:
-        data.texts = recognize_text(img)
-    except RuntimeError as exc:
-        ocr_available = False
-        data.notes.append(f"Image input: OCR unavailable: {exc}")
+    if classifier_available():
+        validation_status, validation_message, validation_score = (
+            validate_drawing_image([], image=img)
+        )
+        data.notes.append(
+            f"Image validation: {validation_status} "
+            f"(score: {validation_score:.4f}) - {validation_message}"
+        )
+        if validation_status != "likely_drawing":
+            return data
+    else:
+        # Without a checkpoint, retain the original local OCR/geometry screen.
+        ocr_available = True
+        try:
+            data.texts = recognize_text(img)
+        except RuntimeError as exc:
+            ocr_available = False
+            data.notes.append(f"Image input: OCR unavailable: {exc}")
 
-    # Detect geometry before validating the image.
-    try:
-        data.image_geometry = analyze_image(img)
-    except GeometryUnavailable as exc:
-        data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
+        try:
+            data.image_geometry = analyze_image(img)
+        except GeometryUnavailable as exc:
+            data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
 
-    # Validate using both OCR and geometry evidence.
-    if ocr_available:
         validation_status, validation_message, validation_score = (
             validate_drawing_image(data.texts, data.image_geometry)
         )
-
         data.notes.append(
             f"Image validation: {validation_status} "
             f"(score: {validation_score}) - {validation_message}"
         )
+        if validation_status != "likely_drawing":
+            # Screening text and geometry are not drawing results until the
+            # fallback heuristic finds enough evidence to continue.
+            data.texts.clear()
+            data.image_geometry.clear()
+            return data
+
+    if classifier_available():
+        ocr_available = True
+        try:
+            data.texts = recognize_text(img)
+        except RuntimeError as exc:
+            ocr_available = False
+            data.notes.append(f"Image input: OCR unavailable: {exc}")
+        try:
+            data.image_geometry = analyze_image(img)
+        except GeometryUnavailable as exc:
+            data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
+
     model_path = os.environ.get("DC_SYMBOL_MODEL")
     if model_path:
         from .ai.symbol_detector import detect_symbols

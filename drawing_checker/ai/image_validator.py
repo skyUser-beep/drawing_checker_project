@@ -3,6 +3,14 @@
 
 import re
 
+from .image_classifier import (
+    classifier_unavailable_reason,
+    initialize_image_classifier_safely,
+    predict_image,
+)
+
+initialize_image_classifier_safely()
+
 
 TECHNICAL_TERMS = {
     "drawing": "drawing",
@@ -32,12 +40,46 @@ DIMENSION_PATTERN = re.compile(
 )
 
 
-def validate_drawing_image(texts, geometry=None):
-    """Evaluate OCR and pixel geometry evidence.
+def _fallback_message(message):
+    reason = classifier_unavailable_reason()
+    return (
+        f"Trained classifier unavailable: {reason}. "
+        f"Using heuristic screening only. {message}"
+    )
 
-    Geometry is supporting evidence only. It cannot prove that an
-    image is an engineering drawing.
-    """
+
+def classifier_fallback_notice(notes):
+    marker = "Trained classifier unavailable:"
+    for note in notes:
+        if marker in note:
+            reason = note.partition(marker)[2]
+            reason = reason.partition(". Using heuristic screening only.")[0]
+            return (
+                f"Trained classifier unavailable: {reason.rstrip('. ')}. "
+                "Using heuristic screening only."
+            )
+    return None
+
+
+def validate_drawing_image(texts, geometry=None, image=None):
+    """Classify an image with the local model or the existing evidence heuristic."""
+    prediction = predict_image(image) if image is not None else None
+    if prediction is not None:
+        engineering_probability = prediction["engineering_probability"]
+        if engineering_probability >= prediction["engineering_threshold"]:
+            status = "likely_drawing"
+            message = "The local classifier found strong engineering-drawing evidence."
+        elif engineering_probability <= prediction["not_engineering_threshold"]:
+            status = "not_engineering"
+            message = "The local classifier found strong evidence that this is not an engineering drawing."
+        else:
+            status = "needs_review"
+            message = "The local classifier is uncertain. Manual review is required."
+        return (
+            status,
+            f"{message} Model version: {prediction['version']}.",
+            engineering_probability,
+        )
 
     geometry = geometry or {}
 
@@ -80,28 +122,36 @@ def validate_drawing_image(texts, geometry=None):
     if ocr_score >= 4 and dimensions:
         return (
             "likely_drawing",
-            "Multiple independent technical drawing text indicators were detected.",
+            _fallback_message(
+                "Multiple independent technical drawing text indicators were detected."
+            ),
             score,
         )
 
     if ocr_score >= 2 and geometry_score >= 1:
         return (
             "likely_drawing",
-            "Technical text and supporting geometric patterns were detected.",
+            _fallback_message(
+                "Technical text and supporting geometric patterns were detected."
+            ),
             score,
         )
 
     if ocr_score >= 1 or geometry_score >= 2:
         return (
             "needs_review",
-            "Some possible technical drawing evidence was detected. "
-            "Manual review is required.",
+            _fallback_message(
+                "Some possible technical drawing evidence was detected. "
+                "Manual review is required."
+            ),
             score,
         )
 
     return (
         "insufficient_evidence",
-        "Not enough reliable evidence was detected to identify this image. "
-        "This does not prove that the image is not an engineering drawing.",
+        _fallback_message(
+            "Not enough reliable evidence was detected to identify this image. "
+            "This does not prove that the image is not an engineering drawing."
+        ),
         score,
     )

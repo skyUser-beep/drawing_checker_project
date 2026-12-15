@@ -70,6 +70,14 @@ def test_image_extraction_exports_dimension_candidates_and_review_finding(
             )
         ],
     )
+    monkeypatch.setattr(
+        "drawing_checker.pdf_input.validate_drawing_image",
+        lambda texts, geometry: (
+            "likely_drawing",
+            "Strong technical drawing evidence detected.",
+            5,
+        ),
+    )
 
     data = extract_image(str(image_path))
     data, findings, _ = verify(
@@ -95,6 +103,61 @@ def test_image_extraction_exports_dimension_candidates_and_review_finding(
     exported = json.loads(output.read_text(encoding="utf-8"))
     assert exported["dimensions"][0]["type"] == "diameter"
     assert exported["text_regions"][0]["bbox"] == [30, 40, 70, 55]
+
+
+def test_uncertain_image_stops_drawing_analysis_and_hides_candidates(
+    tmp_path, monkeypatch
+):
+    """Uncertain images retain a preview but expose no drawing-analysis results."""
+    Image = pytest.importorskip("PIL.Image")
+    image_path = tmp_path / "ordinary.png"
+    Image.new("RGB", (240, 120), "white").save(image_path)
+    monkeypatch.setattr(
+        "drawing_checker.pdf_input.recognize_text",
+        lambda image: [TextInfo("ordinary text", (20, 20))],
+    )
+    monkeypatch.setattr(
+        "drawing_checker.pdf_input.analyze_image",
+        lambda image: {},
+    )
+
+    data = extract_image(str(image_path))
+    data, findings, _ = verify(
+        str(image_path), "default", load_config(), data=data
+    )
+    report = build_html(data, findings, 0, "default")
+
+    assert data.preview_png_b64
+    assert not data.texts
+    assert not data.image_geometry
+    assert not data.dimension_predictions
+    assert [finding.code for finding in findings] == ["IMG001"]
+    assert "No drawing checks were run." in findings[0].message
+    assert "Trained classifier unavailable" in findings[0].message
+    assert "heuristic screening only" in findings[0].message
+    assert "No drawing checks were run." in report
+    assert "Trained classifier unavailable" in report
+    assert "Dimension candidates" not in report
+    assert "OCR Extracted Text" not in report
+
+
+def test_non_engineering_status_uses_requested_message(tmp_path):
+    """A definitive non-drawing decision gets the requested upload guidance."""
+    from drawing_checker.models import DrawingData
+
+    data = DrawingData(
+        path=str(tmp_path / "ordinary.png"),
+        source="image",
+        notes=["Image validation: not_engineering (score: 0) - Non-drawing image."],
+    )
+    _, findings, _ = verify(
+        data.path, "default", load_config(), data=data
+    )
+
+    assert findings[0].message == (
+        "This image does not appear to be a valid engineering drawing. "
+        "Please upload an engineering drawing."
+    )
 
 
 def test_geometry_relationships_and_repeated_circles_are_scale_free():
@@ -220,10 +283,10 @@ def test_dimension_line_link_is_labeled_as_proximity_only():
     assert associations[0]["confidence"] <= 0.5
 
 
-def test_image_geometry_remains_available_when_tesseract_is_missing(
+def test_unconfirmed_image_with_missing_tesseract_hides_geometry(
     tmp_path, monkeypatch
 ):
-    """Missing OCR leaves scale-free geometry available with a limitation note."""
+    """Without OCR, geometry may screen but is withheld until drawing confirmation."""
     Image = pytest.importorskip("PIL.Image")
     image_path = tmp_path / "drawing.jpg"
     Image.new("RGB", (200, 100), "white").save(image_path)
@@ -232,9 +295,20 @@ def test_image_geometry_remains_available_when_tesseract_is_missing(
         """Simulate an unavailable local Tesseract installation."""
         raise RuntimeError("Tesseract is not installed")
 
+    geometry = {
+        "units": "pixels",
+        "lines": [{"start": [0, 0], "end": [10, 0]}],
+    }
+    analyzed_images = []
     monkeypatch.setattr("drawing_checker.pdf_input.recognize_text", missing_ocr)
+    monkeypatch.setattr(
+        "drawing_checker.pdf_input.analyze_image",
+        lambda image: analyzed_images.append(image) or geometry,
+    )
     data = extract_image(str(image_path))
 
-    assert data.image_geometry["units"] == "pixels"
+    assert analyzed_images
+    assert not data.image_geometry
     assert not data.texts
     assert any("OCR unavailable" in note for note in data.notes)
+    assert any("Image validation: insufficient_evidence" in note for note in data.notes)

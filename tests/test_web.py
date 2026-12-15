@@ -39,3 +39,40 @@ def test_web_history_upload(tmp_path):
     r = c.post("/history/add", files={"file": ("a.dxf", p.read_bytes())},
                data={"drawing_id": "BRK-9", "category": "bracket"}, follow_redirects=False)
     assert r.status_code == 303 and "BRK-9" in c.get("/history").text
+
+
+def test_web_uncertain_image_shows_screening_only_and_blocks_signoff(
+    tmp_path, monkeypatch
+):
+    """Uncertain image uploads show only the manual-review result."""
+    Image = pytest.importorskip("PIL.Image")
+    image = Image.new("RGB", (240, 120), "white")
+    image_path = tmp_path / "ordinary.png"
+    image.save(image_path)
+    monkeypatch.setattr(
+        "drawing_checker.pdf_input.recognize_text",
+        lambda image: [],
+    )
+    monkeypatch.setattr(
+        "drawing_checker.pdf_input.analyze_image",
+        lambda image: {},
+    )
+
+    c = TestClient(create_app(str(tmp_path / "screening-data")))
+    response = c.post(
+        "/check",
+        files={"file": ("ordinary.png", image_path.read_bytes())},
+        data={"category": "default"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    report = c.get(response.headers["location"])
+    assert report.status_code == 200
+    assert "No drawing checks were run." in report.text
+    assert "Dimension candidates" not in report.text
+    run_id = int(response.headers["location"].rsplit("/", 1)[1])
+    assert c.post(
+        f"/api/run/{run_id}/signoff",
+        json={"engineer": "A. Engineer"},
+    ).status_code == 409

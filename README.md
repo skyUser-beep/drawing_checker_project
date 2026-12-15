@@ -217,6 +217,112 @@ low-confidence text is explicitly called out. OCR confidence is not engineering 
 Raster geometry has no calibrated scale and must not be used as an exact measurement. PDFs and
 DXF/DWG keep their existing extraction paths.
 
+### Local engineering-drawing image classifier
+
+Image screening can use a locally trained CPU PyTorch classifier. It separates
+engineering drawings from other images, then returns one of three outcomes:
+
+- **Likely engineering drawing:** confidence is at least 0.90; image OCR and geometry analysis may continue.
+- **Not an engineering drawing:** confidence is at most 0.10; drawing checks are stopped.
+- **Uncertain:** scores between those thresholds require manual review, and drawing results are withheld.
+
+These are conservative score thresholds, not calibrated guarantees. Without a
+local checkpoint, the application uses the existing OCR/geometry evidence
+heuristic and sends weak evidence to manual review. It does not claim that the
+heuristic or an untrained model can reliably reject every unrelated image.
+
+Initialize the dataset folders and a `groups.csv` template:
+
+    .\venv\Scripts\python.exe -m drawing_checker.ai.image_classification_dataset init C:\drawing_dataset
+
+    C:\drawing_dataset\
+        engineering\
+            bracket\
+            plate\
+            shaft\
+            gear\
+            frame\
+            scanned\
+            annotated_screenshots\
+            other\
+        not_engineering\
+            photographs\
+            screenshots\
+            documents\
+            text_only\
+            geometric_diagrams\
+            other\
+        groups.csv
+
+Add JPG, JPEG, PNG, BMP, or TIFF images under the correct class folder.
+Subfolders are optional categories; the first folder (`engineering` or
+`not_engineering`) determines the binary label. Engineering examples should
+cover bracket, plate, shaft, gear, frame, manufacturing, scanned, and annotated
+drawings. Include negatives such as ordinary photographs, unrelated
+screenshots and documents, text-only images, and geometric diagrams that are
+not engineering drawings. Do not copy the same source drawing into both classes.
+
+`groups.csv` is required. Add one row for every image, using paths relative to
+the dataset root. Give every page, crop, alternate scan, and annotated version
+from one original drawing the same group ID. Give each independent negative
+source its own group ID. This keeps related material in a single split:
+
+    image,group
+    engineering/bracket/assembly_page_1.png,assembly_A
+    engineering/bracket/assembly_page_2.png,assembly_A
+    engineering/scanned/assembly_scan.png,assembly_A
+    not_engineering/photographs/garden_001.jpg,garden_001
+    not_engineering/geometric_diagrams/diagram_001.png,diagram_001
+
+Never use a different group ID for another page or crop of the same source.
+The validator rejects missing group rows, group IDs assigned to both classes,
+corrupt images, and images outside the two labeled folders. It reports per-class
+image/group counts, category counts, class imbalance, image dimensions, and
+low-resolution warnings. Exact duplicate pixels are detected even when file
+metadata or encoding differs; visually similar resized/cropped images still
+need to be assigned the same group manually. Exact duplicates assigned the
+same class and source group are listed and counted once; duplicates assigned
+different groups or classes block validation so they cannot leak across splits.
+Non-drawing review categories,
+such as 3D CAD inspection screenshots, are kept outside the binary dataset
+until explicitly approved for a binary label.
+
+Validate the dataset and create reproducible, group-aware splits:
+
+    .\venv\Scripts\python.exe -m drawing_checker.ai.image_classification_dataset validate C:\drawing_dataset
+    .\venv\Scripts\python.exe -m drawing_checker.ai.image_classification_dataset split C:\drawing_dataset --output C:\drawing_dataset\splits
+
+Each class needs at least three independent source groups to populate train,
+validation, and test. This is only a structural minimum that allows splitting;
+it is not enough data to establish reliable model quality. Use many diverse,
+independent drawings and non-drawings, and reserve representative unseen
+examples for testing. Do not train until labels, groups, and class coverage
+have been reviewed. The trainer uses CPU and random initialization; it does not
+download pretrained weights. It selects a checkpoint using validation loss
+and reports metrics on the held-out test split. Never tune thresholds or model
+choices against the test split.
+
+Once the dataset is sufficiently large and passes validation, training can be
+started explicitly:
+
+    .\venv\Scripts\python.exe -m drawing_checker.ai.train_image_classifier --dataset C:\drawing_dataset --splits C:\drawing_dataset\splits\splits.json --epochs 20 --batch-size 8
+
+Versioned checkpoints and validation/test metrics are saved under
+`data/image_classifier/`; `latest.json` selects the checkpoint loaded
+automatically when the application starts. Set `DC_IMAGE_CLASSIFIER` to a
+specific local checkpoint to override that default. Normal inference uses only
+the local checkpoint and does not access the network.
+
+PyTorch is optional and is not required for the existing heuristic fallback.
+To install the existing optional CPU training dependencies on Windows:
+
+    .\venv\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cpu -r requirements-ai-training.txt
+
+No classifier is included or claimed trained. Recognition quality remains
+unknown until you train it on suitable real labeled images and evaluate it on
+independent held-out drawings and non-drawings. Dataset preparation and
+validation do not train a model.
+
 Install the OCR program once on Windows:
 
     winget install -e --id UB-Mannheim.TesseractOCR
