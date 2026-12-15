@@ -1,0 +1,52 @@
+// Thin client for the FastAPI JSON API (see drawing_checker/api.py).
+async function request(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    let detail = "";
+    try {
+      detail = (await response.json()).detail;
+    } catch {
+      /* body was not JSON */
+    }
+    throw new Error(
+      typeof detail === "string" && detail ? detail : `Request failed (${response.status})`
+    );
+  }
+  return response.json();
+}
+
+const json = (method, body) => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const api = {
+  meta: () => request("/api/meta"),
+  check(file, category, useHistory, imageKind = "drawing") {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("category", category);
+    form.append("use_history", String(useHistory));
+    form.append("image_kind", imageKind);
+    return request("/api/check", { method: "POST", body: form });
+  },
+  runs: () => request("/api/runs"),
+  run: (id) => request(`/api/runs/${id}`),
+  deleteRun: (id) => request(`/api/runs/${id}`, { method: "DELETE" }),
+  setStatus: (id, index, status, note = "") =>
+    request(`/api/runs/${id}/findings/${index}`, json("PATCH", { status, note })),
+  signOff: (id, engineer) => request(`/api/runs/${id}/signoff`, json("POST", { engineer })),
+  history: () => request("/api/history"),
+  addHistory(file, drawingId, category) {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("drawing_id", drawingId);
+    form.append("category", category);
+    return request("/api/history", { method: "POST", body: form });
+  },
+  deleteHistory: (id) => request(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" }),
+};
+
+export const formatTime = (seconds) =>
+  seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
