@@ -123,6 +123,7 @@ class DrawingData:
     dimension_associations: List[Dict[str, object]] = field(default_factory=list)
     image_geometry: Dict[str, object] = field(default_factory=dict)
     symbol_predictions: List[Dict[str, object]] = field(default_factory=list)
+    image_kind: str = "drawing"         # drawing | cad_inspection
 
     @property
     def all_text(self) -> str:

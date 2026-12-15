@@ -14,6 +14,7 @@ import html
 
 DATA_DIR = os.environ.get("DC_DATA_DIR", "data")
 ACCEPT = ".dxf,.dwg,.pdf,.jpg,.jpeg,.png,.tif,.tiff,.bmp"
+IMAGE_KINDS = ("drawing", "cad_inspection")
 CATEGORIES = [("bracket", "Bracket", "Brackets, mounts, clips"), ("plate", "Plate", "Plates, covers, panels"),
               ("shaft", "Shaft", "Shafts, pins, spindles"), ("gear", "Gear", "Gears, splines, sprockets"),
               ("frame", "Frame", "Frames and structures"), ("default", "General", "Any other part")]
@@ -104,6 +105,11 @@ def create_app(data_dir=DATA_DIR):
   <div class='dz-sub'>DXF, DWG, PDF, JPG, PNG, TIFF. Images get OCR and pixel-based geometry candidates; PDFs get text/OCR checks.</div>
   <div class='chosen' id='chosen' hidden></div>
  </label>
+  <label class='hint' for='image-kind'>Raster image workflow</label>
+  <select id='image-kind' name='image_kind'>
+   <option value='drawing'>2D engineering drawing</option>
+   <option value='cad_inspection'>3D CAD inspection (separate manual review)</option>
+  </select>
  <h3>Part category</h3><div class='cats'>{cats}</div>
  <label class='switch-row'><input type='checkbox' name='use_history' checked>
   <div><b>Compare with approved drawings</b><small>Flags values that differ from similar approved parts (DXF only)</small></div></label>
@@ -121,18 +127,31 @@ def create_app(data_dir=DATA_DIR):
         return page("Drawing Checker", body, "verify", HOME_JS)
 
     @app.post("/check")
-    async def check(file: UploadFile = File(...), category: str = Form("default"), use_history: str = Form(None)):
+    async def check(
+        file: UploadFile = File(...),
+        category: str = Form("default"),
+        use_history: str = Form(None),
+        image_kind: str = Form("drawing"),
+    ):
         """Save an uploaded drawing, verify it, persist the run, and redirect."""
         ext = os.path.splitext(file.filename)[1].lower()
         if ext not in SUPPORTED:
             raise HTTPException(400, f"Unsupported file type '{ext}'.\nSupported: {', '.join(SUPPORTED)}")
+        if image_kind not in IMAGE_KINDS:
+            raise HTTPException(400, f"Unknown image workflow '{image_kind}'.")
         # Keep uploads inside the application upload folder by using only the
         # client filename's basename.
         path = os.path.join(up_dir, os.path.basename(file.filename))
         with open(path, "wb") as fh:
             shutil.copyfileobj(file.file, fh)
         try:
-            data, findings, n = verify(path, category, cfg, hist_path if use_history else None)
+            data, findings, n = verify(
+                path,
+                category,
+                cfg,
+                hist_path if use_history else None,
+                image_kind=image_kind,
+            )
         except Exception as e:
             raise HTTPException(400, str(e))
         store.apply_remembered(file.filename, findings)
@@ -140,7 +159,9 @@ def create_app(data_dir=DATA_DIR):
         if data.source == "dxf" and data.dxf_path and data.dxf_path != path:      # DWG: keep the converted DXF
             source = os.path.join(up_dir, os.path.basename(data.dxf_path))
             shutil.copy2(data.dxf_path, source)
-        run_id = store.save_run(file.filename, category, findings, source)
+        run_id = store.save_run(
+            file.filename, category, findings, source, image_kind=image_kind
+        )
         return RedirectResponse(f"/run/{run_id}", status_code=303)
 
     def _render(run_id):
@@ -153,7 +174,9 @@ def create_app(data_dir=DATA_DIR):
         src = run["source"]
         if not os.path.isfile(src):
             raise HTTPException(410, "The source file for this run is no longer available.")
-        data = load_drawing(src, cfg)
+        data = load_drawing(
+            src, cfg, image_kind=run.get("image_kind", "drawing")
+        )
         data.path = run["filename"]
         return build_html(data, fs, 0, run["category"], run_id=run_id, signoff=run["signoff"])
 
@@ -199,6 +222,17 @@ def create_app(data_dir=DATA_DIR):
                 status_code=404,
             )
 
+        if run.get("image_kind") == "cad_inspection":
+            return JSONResponse(
+                {
+                    "detail": (
+                        "CAD inspection images require their dedicated manual review "
+                        "workflow; 2D drawing sign-off is not available."
+                    )
+                },
+                status_code=409,
+            )
+
         source = run.get("source")
 
         # The original file must be available for fresh validation.
@@ -209,7 +243,9 @@ def create_app(data_dir=DATA_DIR):
             )
 
         try:
-            data = load_drawing(source, cfg)
+            data = load_drawing(
+                source, cfg, image_kind=run.get("image_kind", "drawing")
+            )
         except Exception:
             return JSONResponse(
                 {"detail": "Source file could not be revalidated. Sign-off is blocked."},
@@ -259,6 +295,7 @@ def create_app(data_dir=DATA_DIR):
                 <td><a href="/run/{r[0]}">#{r[0]}</a></td>
                 <td>{html.escape(r[1])}</td>
                 <td>{html.escape(r[2])}</td>
+                <td>{html.escape(r[5] or 'drawing')}</td>
                 <td>{html.escape(r[4] or 'pending')}</td>
                 <td>
                     <form action="/runs/{r[0]}/delete" method="post"
@@ -278,6 +315,7 @@ def create_app(data_dir=DATA_DIR):
                         <th>Run</th>
                         <th>File</th>
                         <th>Category</th>
+                        <th>Image workflow</th>
                         <th>Sign-off</th>
                         <th>Action</th>
                     </tr>

@@ -9,13 +9,43 @@ DIMTYPES = {0: "linear", 1: "aligned", 2: "angular", 3: "diameter",
             4: "radius", 5: "angular", 6: "ordinate"}
 
 # label patterns -> title block field. Add your own company labels here.
+# A label may be followed by ":", "=", "-", an en/em dash or nothing ("MATERIAL - AISI 1020").
+_SEP = r"\s*[:=\-\u2013\u2014]?\s*"
 TITLE_PATTERNS = {
-    "material": r"\b(?:MATERIAL|MATL|MAT'L|MAT)\b\.?\s*[:=]?\s*(.*)",
-    "drawing_no": r"\b(?:DRG|DWG|DRAWING|PART)\.?\s*(?:NO|NUMBER|NUM|#)\.?\s*[:=]?\s*(.*)",
-    "revision": r"\bREV(?:ISION)?\b\.?\s*[:=]?\s*(.*)",
-    "scale": r"\bSCALE\b\s*[:=]?\s*(.*)",
-    "units": r"\bUNITS?\b\s*[:=]?\s*(.*)",
+    "material": rf"\b(?:MATERIAL|MATL|MAT'L|MAT)\b\.?{_SEP}(.*)",
+    "drawing_no": rf"\b(?:DRG|DWG|DRAWING|PART)\.?\s*(?:NO|NUMBER|NUM|#)\.?{_SEP}(.*)",
+    "revision": rf"\bREV(?:ISION)?\b\.?{_SEP}(.*)",
+    "scale": rf"\bSCALE\b{_SEP}(.*)",
+    "units": rf"\bUNITS?\b{_SEP}(.*)",
 }
+# Neighbouring title-block cells that share one OCR line with the value we want.
+_NEXT_LABEL = re.compile(
+    r"\s+(?:NO\.?\s*REQ'?D|REQ'?D|DRAWN|ORAWN|DATE|CHECKED|CHECKEO|APPROVED|SHEET|SIZE|WEIGHT|"
+    r"SCALE|MATERIAL|MATL|REV(?:ISION)?|DWG|DRG|FINISH|TOLERANCES?)\b.*$",
+    re.IGNORECASE,
+)
+
+
+# 02, B, A1, 2B, 01-A ... (a plain word such as "table" is not a revision)
+_PLAUSIBLE_REVISION = re.compile(r"(?:[A-Z]{1,2}|\d{1,3}[A-Z]?|[A-Z]\d{1,2}|\d{1,2}[-.][A-Z0-9]{1,2})", re.I)
+
+
+def _clean_value(key, value):
+    """Trim OCR/neighbour-cell noise from a title-block value."""
+    cut = _NEXT_LABEL.sub("", value).strip()
+    value = cut or value.strip()
+    value = re.sub(r"^[\s:=\-\u2013\u2014]+", "", value).strip()
+    if key == "scale":      # "1 : 2", "1t:2", "1;2" -> "1:2"
+        m = re.match(r"\s*(\d+)\D{0,2}[:;/]\D{0,2}(\d+)", value)
+        if m:
+            value = f"{m.group(1)}:{m.group(2)}"
+    if key == "material":   # common OCR slip: AISI -> AIS!
+        value = re.sub(r"\bAIS[!1l|]", "AISI", value)
+    if key == "revision" and not _PLAUSIBLE_REVISION.fullmatch(value):
+        return ""           # e.g. the words "Revision table" are a label, not a revision
+    return value
+
+
 _LABEL_ONLY = re.compile("|".join(f"(?:{p})" for p in TITLE_PATTERNS.values()), re.I)
 
 
@@ -48,7 +78,7 @@ def parse_title_block(texts):
                     continue
                 m = re.search(pat, line.strip(), re.IGNORECASE)
                 if m:
-                    val = m.group(1).strip()
+                    val = _clean_value(key, m.group(1))
                     if val:
                         tb[key] = val
                     else:

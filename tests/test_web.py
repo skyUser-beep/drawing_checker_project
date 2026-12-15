@@ -76,3 +76,32 @@ def test_web_uncertain_image_shows_screening_only_and_blocks_signoff(
         f"/api/run/{run_id}/signoff",
         json={"engineer": "A. Engineer"},
     ).status_code == 409
+
+
+def test_classic_web_cad_inspection_upload_renders_manual_review(tmp_path):
+    """The classic web UI keeps CAD screenshots out of 2D drawing checks."""
+    Image = pytest.importorskip("PIL.Image")
+    image = tmp_path / "inspection.png"
+    Image.new("RGB", (240, 120), "gray").save(image)
+    c = TestClient(create_app(str(tmp_path / "cad-web-data")))
+
+    response = c.post(
+        "/check",
+        files={"file": ("inspection.png", image.read_bytes())},
+        data={"category": "default", "image_kind": "cad_inspection"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    report = c.get(response.headers["location"])
+    assert "CAD inspection review" in report.text
+    assert "No 2D drawing checks were run." in report.text
+    assert "Title block" not in report.text
+    assert "Dimension candidates" not in report.text
+    assert c.get("/runs").status_code == 200
+    assert "Image workflow" in c.get("/runs").text
+    run_id = int(response.headers["location"].rsplit("/", 1)[1])
+    assert c.post(
+        f"/api/run/{run_id}/signoff",
+        json={"engineer": "A. Engineer"},
+    ).status_code == 409

@@ -8,9 +8,9 @@ from .sample import make_sample
 from .export import to_json, to_csv
 
 
-def _check_one(path, category, cfg, db, out_html, out_json=None):
+def _check_one(path, category, cfg, db, out_html, out_json=None, image_kind="drawing"):
     """Verify one drawing and write its HTML and optional JSON reports."""
-    data, findings, n = verify(path, category, cfg, db)
+    data, findings, n = verify(path, category, cfg, db, image_kind=image_kind)
     write_report(out_html, path, data, findings, n, category)
     if out_json:
         to_json(out_json, data, findings, category)
@@ -29,11 +29,23 @@ def main(argv=None):
     c.add_argument("--out", default="report.html"); c.add_argument("--json", default=None)
     c.add_argument("--db", default=None, help="history database for similar-part comparison")
     c.add_argument("--config", default=None)
+    c.add_argument(
+        "--image-kind",
+        choices=("drawing", "cad_inspection"),
+        default="drawing",
+        help="route raster input to standard drawing or CAD inspection review",
+    )
 
     b = sub.add_parser("batch", help="verify every drawing in a folder")
     b.add_argument("folder"); b.add_argument("--category", default="default", help=cats)
     b.add_argument("--out-dir", default="reports"); b.add_argument("--db", default=None)
     b.add_argument("--config", default=None)
+    b.add_argument(
+        "--image-kind",
+        choices=("drawing", "cad_inspection"),
+        default="drawing",
+        help="route raster inputs to standard drawing or CAD inspection review",
+    )
 
     a = sub.add_parser("add-approved", help="add an approved drawing to the history DB")
     a.add_argument("file"); a.add_argument("--id", required=True)
@@ -47,8 +59,9 @@ def main(argv=None):
     s = sub.add_parser("make-sample", help="create demo DXF files")
     s.add_argument("--dir", default="samples")
 
-    w = sub.add_parser("web", help="start the web app (http://127.0.0.1:8000)")
+    w = sub.add_parser("web", help="start the web app (http://127.0.0.1:8000): React UI when built, else classic pages")
     w.add_argument("--host", default="127.0.0.1"); w.add_argument("--port", type=int, default=8000)
+    w.add_argument("--classic", action="store_true", help="force the original server-rendered pages")
 
     sub.add_parser("gui", help="start the desktop app (needs PySide6)")
 
@@ -79,7 +92,15 @@ def main(argv=None):
 
         elif args.cmd == "check":
             cfg = load_config(args.config)
-            data, findings, n = _check_one(args.file, args.category, cfg, args.db, args.out, args.json)
+            data, findings, n = _check_one(
+                args.file,
+                args.category,
+                cfg,
+                args.db,
+                args.out,
+                args.json,
+                image_kind=args.image_kind,
+            )
             for i, f in enumerate(findings, 1):
                 print(f"#{i} [{f.severity}] {f.code} {f.title}: {f.message}")
             print(f"\nReport: {args.out}  ({len(findings)} findings)")
@@ -97,7 +118,8 @@ def main(argv=None):
                 try:
                     _, fs, _ = _check_one(f, args.category, cfg, args.db,
                                           os.path.join(args.out_dir, base + ".html"),
-                                          os.path.join(args.out_dir, base + ".json"))
+                                          os.path.join(args.out_dir, base + ".json"),
+                                          image_kind=args.image_kind)
                     cnt = lambda s: sum(x.severity == s for x in fs)
                     rows.append({"file": os.path.basename(f), "category": args.category,
                                  "errors": cnt("ERROR"), "warnings": cnt("WARNING"),
@@ -111,7 +133,10 @@ def main(argv=None):
             print(f"\nSummary: {os.path.join(args.out_dir, 'summary.csv')}")
 
         elif args.cmd == "web":
-            from .webapp import serve
+            if args.classic:
+                from .webapp import serve
+            else:
+                from .api import serve        # React + JSON API (falls back to classic if not built)
             serve(args.host, args.port)
 
         elif args.cmd == "gui":

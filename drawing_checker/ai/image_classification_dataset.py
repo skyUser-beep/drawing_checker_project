@@ -298,6 +298,262 @@ def validate_dataset(root):
     }
 
 
+def summarize_dataset(root, review_root=None):
+    """Report dataset counts and gaps without changing labels or group assignments."""
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise RuntimeError(
+            "Dataset summaries need Pillow. Install the optional image-classifier dependencies."
+        ) from exc
+
+    root = Path(root)
+    if not root.is_dir():
+        raise ValueError(f"Dataset folder not found: {root}")
+    review_root = (
+        Path(review_root)
+        if review_root is not None
+        else root.parent / "image_classification_review"
+    )
+    issues = []
+    missing_samples = []
+    image_metadata = {}
+    duplicate_hashes = defaultdict(list)
+
+    def read_group_rows(groups_path, expected_images, required_columns):
+        groups = {}
+        if not groups_path.is_file():
+            return groups, sorted(expected_images), []
+        with groups_path.open(encoding="utf-8", newline="") as stream:
+            reader = csv.DictReader(stream)
+            if not set(required_columns).issubset(reader.fieldnames or ()):
+                return groups, sorted(expected_images), [
+                    f"{groups_path} must contain {', '.join(required_columns)} columns."
+                ]
+            for row in reader:
+                image = (row.get("image") or "").replace("\\", "/").strip()
+                group = (row.get("group") or "").strip()
+                if image and group:
+                    if image in groups:
+                        issues.append(f"{groups_path} has duplicate image entry: {image}")
+                    groups[image] = {
+                        "group": group,
+                        "category": (row.get("category") or "").strip(),
+                    }
+        unknown = sorted(set(groups) - set(expected_images))
+        if unknown:
+            issues.append(
+                f"{groups_path} lists unknown image paths: {', '.join(unknown[:5])}"
+            )
+        return (
+            groups,
+            sorted(set(expected_images) - set(groups)),
+            [],
+        )
+
+    def inspect_images(base, paths, groups, namespace):
+        unique_by_digest = {}
+        for path in paths:
+            relative = path.relative_to(base).as_posix()
+            try:
+                with Image.open(path) as source:
+                    source.verify()
+                with Image.open(path) as source:
+                    source.load()
+                    width, height = source.size
+                    pixels = source.convert("RGB").tobytes()
+            except (
+                EOFError,
+                Image.DecompressionBombError,
+                OSError,
+                SyntaxError,
+                ValueError,
+            ) as exc:
+                issues.append(f"Corrupt or unreadable image: {relative} ({exc})")
+                continue
+            digest = hashlib.sha256(
+                f"{width}x{height}:".encode("ascii") + pixels
+            ).hexdigest()
+            group_key = (
+                f"{namespace}/{relative}"
+                if namespace in CLASS_NAMES else relative
+            )
+            group_info = groups.get(group_key, {})
+            image_metadata[f"{namespace}/{relative}"] = {
+                "width": width,
+                "height": height,
+                "source_group": group_info.get("group"),
+            }
+            duplicate_hashes[digest].append({
+                "path": f"{namespace}/{relative}",
+                "group": group_info.get("group"),
+                "class": namespace,
+            })
+            unique_by_digest.setdefault(digest, {
+                "path": relative,
+                "group": group_info.get("group"),
+            })
+        return unique_by_digest
+
+    class_summaries = {}
+    all_dataset_images = {}
+    for class_name in CLASS_NAMES:
+        class_dir = root / class_name
+        paths = sorted(
+            path
+            for path in class_dir.rglob("*")
+            if class_dir.is_dir()
+            and path.is_file()
+            and path.suffix.lower() in IMAGE_EXTENSIONS
+        )
+        relative_paths = {
+            path.relative_to(root).as_posix()
+            for path in paths
+        }
+        all_dataset_images.update({path: class_name for path in relative_paths})
+    groups, missing_group_rows, group_issues = read_group_rows(
+        root / "groups.csv", all_dataset_images, ("image", "group")
+    )
+    issues.extend(group_issues)
+    unlabeled_images = sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file()
+        and path.suffix.lower() in IMAGE_EXTENSIONS
+        and path.relative_to(root).parts[0] not in CLASS_NAMES
+    )
+    if unlabeled_images:
+        issues.append(
+            "Images outside engineering/ or not_engineering/ have no class label: "
+            + ", ".join(unlabeled_images[:5])
+        )
+    group_classes = {}
+    for image, class_name in all_dataset_images.items():
+        group = groups.get(image, {}).get("group")
+        if group:
+            previous_class = group_classes.setdefault(group, class_name)
+            if previous_class != class_name:
+                issues.append(
+                    f"Source group '{group}' contains images with different classes."
+                )
+    for image in missing_group_rows:
+        issues.append(f"groups.csv has no source group for {image}.")
+
+    for class_name in CLASS_NAMES:
+        class_dir = root / class_name
+        paths = sorted(
+            path
+            for path in class_dir.rglob("*")
+            if class_dir.is_dir()
+            and path.is_file()
+            and path.suffix.lower() in IMAGE_EXTENSIONS
+        )
+        unique = inspect_images(class_dir, paths, groups, class_name) if class_dir.is_dir() else {}
+        source_groups = {
+            record["group"]
+            for record in unique.values()
+            if record["group"]
+        }
+        missing_groups = max(0, MIN_GROUPS_PER_CLASS - len(source_groups))
+        class_summaries[class_name] = {
+            "file_count": len(paths),
+            "unique_images": len(unique),
+            "source_groups": len(source_groups),
+            "missing_group_rows": sum(
+                1 for path in paths
+                if path.relative_to(root).as_posix() in missing_group_rows
+            ),
+            "additional_independent_groups_to_split": missing_groups,
+        }
+        if missing_groups:
+            missing_samples.append(
+                f"{class_name}: add {missing_groups} independent source group(s) "
+                "to populate train, validation, and test."
+            )
+
+    review_categories = {}
+    if review_root.is_dir():
+        review_paths = sorted(
+            path
+            for path in review_root.rglob("*")
+            if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
+        )
+        review_relatives = {
+            path.relative_to(review_root).as_posix()
+            for path in review_paths
+        }
+        review_groups, missing_review_rows, review_issues = read_group_rows(
+            review_root / "groups.csv",
+            review_relatives,
+            ("image", "group"),
+        )
+        issues.extend(review_issues)
+        if missing_review_rows:
+            issues.append(
+                "Review-only images missing group rows: "
+                + ", ".join(missing_review_rows[:5])
+            )
+        paths_by_category = defaultdict(list)
+        for path in review_paths:
+            relative = path.relative_to(review_root).as_posix()
+            info = review_groups.get(relative, {})
+            category = info.get("category") or Path(relative).parts[0]
+            if category.startswith("positive_"):
+                category = category[len("positive_"):]
+            paths_by_category[category].append(path)
+        for category, paths in sorted(paths_by_category.items()):
+            unique = inspect_images(
+                review_root, paths, review_groups, f"review:{category}"
+            )
+            review_categories[category] = {
+                "file_count": len(paths),
+                "unique_images": len(unique),
+                "source_groups": len({
+                    record["group"]
+                    for record in unique.values()
+                    if record["group"]
+                }),
+                "included_in_binary_training": False,
+            }
+
+    duplicates = []
+    for records in duplicate_hashes.values():
+        if len(records) > 1:
+            records = sorted(records, key=lambda record: record["path"])
+            duplicates.append({
+                "canonical": records[0]["path"],
+                "duplicates": [record["path"] for record in records[1:]],
+                "groups": sorted({
+                    record["group"] for record in records if record["group"]
+                }),
+                "classes": sorted({record["class"] for record in records}),
+            })
+            groups_for_duplicate = {
+                record["group"] for record in records if record["group"]
+            }
+            classes_for_duplicate = {record["class"] for record in records}
+            if len(groups_for_duplicate) > 1 or len(classes_for_duplicate) > 1:
+                issues.append(
+                    "Exact duplicate content has different source groups or classes: "
+                    + ", ".join(record["path"] for record in records[:5])
+                )
+
+    if review_categories:
+        missing_samples.append(
+            "CAD inspection review examples are reported separately and are not "
+            "binary training labels."
+        )
+    return {
+        "dataset": str(root),
+        "classes": class_summaries,
+        "review_categories": review_categories,
+        "duplicates": duplicates,
+        "image_metadata": image_metadata,
+        "missing_samples": missing_samples,
+        "issues": issues,
+    }
+
+
 def split_dataset(root, output, ratios=(0.7, 0.15, 0.15), seed=42):
     """Write stratified split lists while keeping each drawing group intact."""
     if len(ratios) != 3 or any(ratio <= 0 for ratio in ratios):
@@ -485,7 +741,7 @@ class ImageClassificationDataset:
 
 
 def main(argv=None):
-    """Initialize, validate, and split a local classification dataset."""
+    """Initialize, validate, summarize, and split a local classification dataset."""
     parser = argparse.ArgumentParser(
         description="Prepare a local engineering-drawing image dataset."
     )
@@ -494,6 +750,9 @@ def main(argv=None):
     initialize.add_argument("dataset")
     validate = subparsers.add_parser("validate")
     validate.add_argument("dataset")
+    summarize = subparsers.add_parser("summary")
+    summarize.add_argument("dataset")
+    summarize.add_argument("--review-root")
     split = subparsers.add_parser("split")
     split.add_argument("dataset")
     split.add_argument("--output", required=True)
@@ -513,6 +772,12 @@ def main(argv=None):
             for key, value in dataset.items()
             if key != "images"
         }
+        print(json.dumps(summary, indent=2))
+    elif args.command == "summary":
+        try:
+            summary = summarize_dataset(args.dataset, args.review_root)
+        except (RuntimeError, ValueError) as exc:
+            parser.error(str(exc))
         print(json.dumps(summary, indent=2))
     else:
         try:

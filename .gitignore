@@ -4,3 +4,4 @@ data/
 reports/
 *.db
 .pytest_cache/
+frontend/node_modules/

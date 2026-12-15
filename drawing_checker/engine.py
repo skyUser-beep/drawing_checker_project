@@ -23,22 +23,26 @@ def load_config(path=None):
         return yaml.safe_load(f)
 
 
-def load_drawing(path, cfg):
+def load_drawing(path, cfg, image_kind="drawing"):
     """Load a supported drawing with its format-specific reader."""
     ext = os.path.splitext(path)[1].lower()
     if ext not in SUPPORTED:
         raise ValueError(f"Unsupported file type '{ext}'. Use {', '.join(SUPPORTED)}")
     if not os.path.isfile(path):
         raise FileNotFoundError(f"File not found: {path}")
+    if image_kind not in ("drawing", "cad_inspection"):
+        raise ValueError(f"Unsupported image kind '{image_kind}'.")
+    if image_kind == "cad_inspection" and ext not in IMAGE_EXTS:
+        raise ValueError("CAD inspection workflow is only available for raster images.")
     # Keep each format's parser isolated; DWG is converted to DXF before using
     # the existing CAD extraction path.
     if ext == ".pdf":
         return extract_pdf(path)
     if ext in (".jpg", ".jpeg", ".png"):
-        return extract_image(path)
+        return extract_image(path, image_kind=image_kind)
     if ext in IMAGE_EXTS:
         try:
-            return extract_image(path)
+            return extract_image(path, image_kind=image_kind)
         except OCRUnavailable as e:
             raise RuntimeError(str(e))
     if ext == ".dwg":
@@ -49,10 +53,29 @@ def load_drawing(path, cfg):
     return extract(path, cfg["outline_layers"])
 
 
-def verify(path, category="default", cfg=None, db_path=None, data=None):
+def verify(
+    path,
+    category="default",
+    cfg=None,
+    db_path=None,
+    data=None,
+    image_kind="drawing",
+):
     """Run drawing checks and return data, findings, and reference count."""
     cfg = cfg or load_config()
-    data = data or load_drawing(path, cfg)
+    data = data or load_drawing(path, cfg, image_kind=image_kind)
+    if data.source == "image" and data.image_kind == "cad_inspection":
+        return data, [
+            Finding(
+                "WARNING",
+                "CAD001",
+                "CAD inspection manual review required",
+                "This image is an engineering-positive CAD inspection screenshot, "
+                "not a conventional 2D drawing. Route it to the dedicated CAD "
+                "inspection review workflow. No 2D drawing checks were run.",
+            )
+        ], 0
+
     # A raster image must pass screening before the normal drawing checks run.
     validation_status = "not_checked"
 

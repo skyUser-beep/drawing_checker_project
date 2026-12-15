@@ -65,10 +65,13 @@ def _b64_png(img, max_side=1600):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def extract_image(path) -> DrawingData:
+def extract_image(path, image_kind="drawing") -> DrawingData:
     """Extract OCR, dimension candidates, and pixel geometry from an image."""
     from PIL import Image
+    if image_kind not in ("drawing", "cad_inspection"):
+        raise ValueError(f"Unsupported image kind '{image_kind}'.")
     data = DrawingData(path=path, source="image")
+    data.image_kind = image_kind
     img = Image.open(path).convert("RGB")
     data.image_size = img.size
     data.preview_png_b64 = _b64_png(img)
@@ -78,30 +81,48 @@ def extract_image(path) -> DrawingData:
         max(1, round(img.height * preview_scale)),
     )
 
-    if classifier_available():
+    if image_kind == "cad_inspection":
+        data.notes.append(
+            "Image validation: cad_inspection - CAD inspection images are engineering-positive "
+            "but require dedicated manual review; 2D drawing checks were not run."
+        )
+        return data
+
+    has_classifier = classifier_available()
+    initial_validation = None
+    if has_classifier:
         validation_status, validation_message, validation_score = (
             validate_drawing_image([], image=img)
         )
+        initial_validation = (validation_status, validation_message, validation_score)
         data.notes.append(
             f"Image validation: {validation_status} "
             f"(score: {validation_score:.4f}) - {validation_message}"
         )
-        if validation_status != "likely_drawing":
+        if validation_status == "not_engineering":
             return data
-    else:
-        # Without a checkpoint, retain the original local OCR/geometry screen.
-        ocr_available = True
-        try:
-            data.texts = recognize_text(img)
-        except RuntimeError as exc:
-            ocr_available = False
-            data.notes.append(f"Image input: OCR unavailable: {exc}")
 
-        try:
-            data.image_geometry = analyze_image(img)
-        except GeometryUnavailable as exc:
-            data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
+    ocr_available = True
+    try:
+        data.texts = recognize_text(img)
+    except RuntimeError as exc:
+        ocr_available = False
+        data.notes.append(f"Image input: OCR unavailable: {exc}")
 
+    try:
+        data.image_geometry = analyze_image(img)
+    except GeometryUnavailable as exc:
+        data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
+
+    if has_classifier and initial_validation[0] != "likely_drawing":
+        validation_status, validation_message, validation_score = (
+            validate_drawing_image(data.texts, data.image_geometry, image=img)
+        )
+        data.notes[0] = (
+            f"Image validation: {validation_status} "
+            f"(score: {validation_score:.4f}) - {validation_message}"
+        )
+    elif not has_classifier:
         validation_status, validation_message, validation_score = (
             validate_drawing_image(data.texts, data.image_geometry)
         )
@@ -109,24 +130,13 @@ def extract_image(path) -> DrawingData:
             f"Image validation: {validation_status} "
             f"(score: {validation_score}) - {validation_message}"
         )
-        if validation_status != "likely_drawing":
-            # Screening text and geometry are not drawing results until the
-            # fallback heuristic finds enough evidence to continue.
-            data.texts.clear()
-            data.image_geometry.clear()
-            return data
 
-    if classifier_available():
-        ocr_available = True
-        try:
-            data.texts = recognize_text(img)
-        except RuntimeError as exc:
-            ocr_available = False
-            data.notes.append(f"Image input: OCR unavailable: {exc}")
-        try:
-            data.image_geometry = analyze_image(img)
-        except GeometryUnavailable as exc:
-            data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
+    if validation_status != "likely_drawing":
+        # Screening text and geometry are not drawing results until screening
+        # confirms the image or directs it to manual review.
+        data.texts.clear()
+        data.image_geometry.clear()
+        return data
 
     model_path = os.environ.get("DC_SYMBOL_MODEL")
     if model_path:

@@ -1,0 +1,306 @@
+"""JSON API (FastAPI) for the React frontend.
+
+Run ``python -m drawing_checker web``: if ``frontend/dist`` exists (built with ``npm run build``)
+the React app and this API are served together on one port; otherwise the original
+server-rendered pages (``webapp.py``) are used. The engine, review store and history database are
+the same ones used by the CLI, desktop app and classic web pages.
+"""
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import __version__
+from .ai.dimension_parser import REVIEW_CONFIDENCE
+from .engine import SUPPORTED, load_config, verify
+from .extractor import extract
+from .history import HistoryDB
+from .models import Finding
+from .report import build_preview
+from .review import STATUSES, ReviewStore
+
+DATA_DIR = os.environ.get("DC_DATA_DIR", "data")
+DIST = Path(os.environ.get("DC_FRONTEND_DIST") or Path(__file__).resolve().parent.parent / "frontend" / "dist")
+MAX_UPLOAD_MB = 100
+IMAGE_KINDS = ("drawing", "cad_inspection")
+CATEGORIES = [
+    {"id": "bracket", "label": "Bracket", "desc": "Brackets, mounts, clips"},
+    {"id": "plate", "label": "Plate", "desc": "Plates, covers, panels"},
+    {"id": "shaft", "label": "Shaft", "desc": "Shafts, pins, spindles"},
+    {"id": "gear", "label": "Gear", "desc": "Gears, splines, sprockets"},
+    {"id": "frame", "label": "Frame", "desc": "Frames and structures"},
+    {"id": "default", "label": "General", "desc": "Any other part"},
+]
+CATEGORY_IDS = {c["id"] for c in CATEGORIES}
+
+
+def validation_of(data):
+    """Return (status, message) from the image-validation note; ``not_checked`` for other sources."""
+    for note in data.notes:
+        if note.startswith("Image validation:"):
+            body = note.split(":", 1)[1].strip().replace("..", ".")
+            return body.split()[0], body
+    return "not_checked", ""
+
+
+def counts(findings):
+    """Open-finding counters shown in lists and run headers."""
+    def open_of(severity):
+        return sum(f["severity"] == severity and f["status"] == "open" for f in findings)
+    return {"errors": open_of("ERROR"), "warnings": open_of("WARNING"), "suggestions": open_of("SUGGESTION"),
+            "total": len(findings), "resolved": sum(f["status"] != "open" for f in findings)}
+
+
+def image_overlay(data, findings):
+    """Boxes and tables the React viewer draws on top of a raster preview."""
+    markers = []
+    for index, finding in enumerate(findings):
+        issue = finding.issue_id or ""
+        kind, _, number = issue.partition("-")
+        if not number.isdigit():
+            continue
+        position = int(number) - 1
+        if kind in ("AI001", "AI003") and 0 <= position < len(data.dimension_predictions):
+            prediction = data.dimension_predictions[position]
+            low = prediction.confidence is not None and prediction.confidence < REVIEW_CONFIDENCE
+            markers.append({"finding": index, "bbox": prediction.bbox, "kind": "dimension", "low": low})
+        elif kind == "AI002" and 0 <= position < len(data.symbol_predictions):
+            markers.append({"finding": index, "bbox": data.symbol_predictions[position]["bbox"],
+                            "kind": "symbol", "low": False})
+    geometry = data.image_geometry or {}
+    return {
+        "width": data.image_size[0] if data.image_size else None,
+        "height": data.image_size[1] if data.image_size else None,
+        "markers": [m for m in markers if m["bbox"]],
+        "ocr_text": [{"text": t.text, "confidence": t.confidence} for t in data.texts],
+        "dimensions": [{"value": d.value, "unit": d.unit, "type": d.dtype, "confidence": d.confidence,
+                        "raw": d.raw_text} for d in data.dimension_predictions],
+        "geometry": {k: len(geometry.get(k, [])) for k in
+                     ("lines", "circles", "arcs", "polygons", "slots", "symmetry_candidates")} if geometry else {},
+    }
+
+
+def create_api_app(data_dir=DATA_DIR, dist=None):
+    """Build the FastAPI application (API routes first, then the React single-page app)."""
+    os.makedirs(data_dir, exist_ok=True)
+    dist = Path(dist) if dist else DIST
+    app = FastAPI(title="Drawing Checker API", version=__version__)
+    cfg = load_config()
+    store = ReviewStore(os.path.join(data_dir, "reviews.db"))
+    hist_path = os.path.join(data_dir, "history.db")
+    up_dir = os.path.join(data_dir, "uploads")
+    pv_dir = os.path.join(data_dir, "previews")
+    os.makedirs(up_dir, exist_ok=True)
+    os.makedirs(pv_dir, exist_ok=True)
+
+    def cache_path(run_id):
+        return Path(pv_dir) / f"{run_id}.json"
+
+    @app.get("/api/meta")
+    def meta():
+        """Static choices for the upload form."""
+        return {"version": __version__, "categories": CATEGORIES, "accept": list(SUPPORTED),
+                "statuses": list(STATUSES), "max_upload_mb": MAX_UPLOAD_MB,
+                "image_kinds": list(IMAGE_KINDS)}
+
+    @app.post("/api/check")
+    async def check(file: UploadFile = File(...), category: str = Form("default"),
+                    use_history: bool = Form(True),
+                    image_kind: str = Form("drawing")):
+        """Verify an uploaded drawing and store the run."""
+        extension = os.path.splitext(file.filename or "")[1].lower()
+        if extension not in SUPPORTED:
+            raise HTTPException(400, f"Unsupported file type '{extension}'. Supported: {', '.join(SUPPORTED)}")
+        if category not in CATEGORY_IDS:
+            raise HTTPException(400, f"Unknown category '{category}'.")
+        if image_kind not in IMAGE_KINDS:
+            raise HTTPException(400, f"Unknown image workflow '{image_kind}'.")
+        name = os.path.basename(file.filename)       # never trust client-supplied directories
+        path = os.path.join(up_dir, name)
+        size = 0
+        with open(path, "wb") as handle:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD_MB * 1024 * 1024:
+                    handle.close()
+                    os.unlink(path)
+                    raise HTTPException(413, f"File is larger than {MAX_UPLOAD_MB} MB.")
+                handle.write(chunk)
+        try:
+            data, findings, n_refs = verify(
+                path,
+                category,
+                cfg,
+                hist_path if use_history else None,
+                image_kind=image_kind,
+            )
+        except Exception as exc:
+            raise HTTPException(400, str(exc))
+        store.apply_remembered(name, findings)
+        source = path
+        if data.source == "dxf" and data.dxf_path and data.dxf_path != path:      # DWG: keep converted DXF
+            source = os.path.join(up_dir, os.path.basename(data.dxf_path))
+            shutil.copy2(data.dxf_path, source)
+        run_id = store.save_run(
+            name, category, findings, source, image_kind=image_kind
+        )
+        status, message = validation_of(data)
+        cache_path(run_id).write_text(json.dumps({
+            "preview": build_preview(data, findings),
+            "image": image_overlay(data, findings) if data.source == "image" else None,
+            "title_block": data.title_block, "units": data.units, "source_type": data.source,
+            "image_kind": data.image_kind,
+            "n_refs": n_refs, "notes": data.notes,
+            "validation": {"status": status, "message": message},
+        }), encoding="utf-8")
+        return {"id": run_id, "image_kind": image_kind}
+
+    @app.get("/api/runs")
+    def runs():
+        """Recent runs with their open-finding counters."""
+        result = []
+        for row in store.list_runs(100):
+            run = store.get_run(row[0])
+            result.append({"id": row[0], "filename": row[1], "category": row[2], "created": row[3],
+                           "signoff": run["signoff"], "image_kind": run["image_kind"],
+                           **counts(run["findings"])})
+        return result
+
+    @app.get("/api/runs/{run_id}")
+    def run_detail(run_id: int):
+        """Everything the run page needs in one response."""
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found")
+        path = cache_path(run_id)
+        extra = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
+            "preview": {"type": "none", "content": ""}, "image": None, "title_block": {}, "units": "",
+            "source_type": "", "n_refs": 0, "notes": [], "validation": {"status": "not_checked", "message": ""}}
+        return {"id": run["id"], "filename": run["filename"], "category": run["category"],
+                "created": run["created"], "signoff": run["signoff"],
+                "signed_at": run["signed_at"], "image_kind": run["image_kind"],
+                "findings": run["findings"], "counts": counts(run["findings"]), **extra}
+
+    @app.delete("/api/runs/{run_id}")
+    def delete_run(run_id: int):
+        """Delete a run and its uploaded file (when no other run uses it)."""
+        if not store.get_run(run_id):
+            raise HTTPException(404, "Run not found")
+        source = store.delete_run(run_id)
+        cache_path(run_id).unlink(missing_ok=True)
+        if source:
+            source_path, upload_root = os.path.abspath(source), os.path.abspath(up_dir)
+            if os.path.commonpath([upload_root, source_path]) == upload_root:
+                still_used = store.con.execute("SELECT 1 FROM runs WHERE source=? LIMIT 1", (source,)).fetchone()
+                if not still_used and os.path.isfile(source_path):
+                    os.remove(source_path)
+        return {"ok": True}
+
+    @app.patch("/api/runs/{run_id}/findings/{index}")
+    async def set_status(run_id: int, index: int, request: Request):
+        """Record accept / reject / corrected / not-applicable / reopen for one finding."""
+        body = await request.json()
+        if not store.get_run(run_id):
+            raise HTTPException(404, "Run not found")
+        try:
+            store.update_finding(run_id, index, body.get("status", "open"), body.get("note", ""))
+            run = store.get_run(run_id)
+            f = run["findings"][index]
+            if f["status"] == "not_applicable":      # remembered for the next revision of this drawing
+                store.remember(run["filename"], Finding(
+                    f["severity"], f["code"], f["title"], f["message"],
+                    tuple(f["location"]) if f["location"] else None, f["evidence"], f["status"], f["note"]))
+        except (ValueError, IndexError) as exc:
+            raise HTTPException(400, str(exc))
+        return {"finding": run["findings"][index], "counts": counts(run["findings"])}
+
+    @app.post("/api/runs/{run_id}/signoff")
+    async def signoff(run_id: int, request: Request):
+        """Sign off a run. Blocked while errors are open or an image is not confirmed as a drawing."""
+        body = await request.json()
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found")
+        if run["image_kind"] == "cad_inspection":
+            raise HTTPException(
+                409,
+                "CAD inspection images require their dedicated manual review workflow; "
+                "2D drawing sign-off is not available.",
+            )
+        path = cache_path(run_id)
+        info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        if info is None:
+            raise HTTPException(409, "Validation record is unavailable. Sign-off cannot be verified.")
+        if info.get("source_type") == "image" and info["validation"]["status"] != "likely_drawing":
+            raise HTTPException(409, "Image validation is not confirmed. Manual review is required before sign-off.")
+        try:
+            store.sign_off(run_id, body.get("engineer", ""))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        run = store.get_run(run_id)
+        return {"signoff": run["signoff"], "signed_at": run["signed_at"]}
+
+    @app.get("/api/history")
+    def history():
+        """Approved reference drawings."""
+        return [d for d in HistoryDB(hist_path).list() if d["approved"]]
+
+    @app.post("/api/history")
+    async def history_add(file: UploadFile = File(...), drawing_id: str = Form(...), category: str = Form(...)):
+        """Add an approved DXF drawing to the history database."""
+        if category not in CATEGORY_IDS or not drawing_id.strip():
+            raise HTTPException(400, "A drawing ID and a valid category are required.")
+        with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as handle:
+            shutil.copyfileobj(file.file, handle)
+        try:
+            HistoryDB(hist_path).add(drawing_id.strip(), category, extract(handle.name, cfg["outline_layers"]))
+        except Exception as exc:
+            raise HTTPException(400, f"Could not read DXF: {exc}")
+        finally:
+            os.unlink(handle.name)
+        return {"id": drawing_id.strip()}
+
+    @app.delete("/api/history/{drawing_id}")
+    def history_delete(drawing_id: str):
+        """Remove an approved reference drawing."""
+        if not HistoryDB(hist_path).delete(drawing_id):
+            raise HTTPException(404, "Not found")
+        return {"ok": True}
+
+    # ---- React single-page app (only when built)
+    if (dist / "index.html").exists():
+        if (dist / "assets").exists():
+            app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def spa(full_path: str):
+            if full_path.startswith("api/"):
+                raise HTTPException(404, "Not found")
+            target = (dist / full_path).resolve()
+            if full_path and target.is_file() and dist.resolve() in target.parents:
+                return FileResponse(target)
+            return FileResponse(dist / "index.html")      # client-side routes such as /runs/3
+    else:
+        @app.get("/", include_in_schema=False)
+        def no_frontend():
+            return JSONResponse({"message": "API is running but the React frontend is not built. "
+                                 "Run: cd frontend && npm install && npm run build. API docs: /docs"})
+    return app
+
+
+def serve(host="127.0.0.1", port=8000, data_dir=DATA_DIR):
+    """Start React + API when the frontend is built, else fall back to the classic pages."""
+    import uvicorn
+    if (DIST / "index.html").exists():
+        print(f"React app + API: http://{host}:{port}   (API docs: http://{host}:{port}/docs)")
+        uvicorn.run(create_api_app(data_dir), host=host, port=port)
+    else:
+        print("frontend/dist not found (run `cd frontend && npm install && npm run build`). "
+              "Starting the classic web pages instead.")
+        from .webapp import serve as classic
+        classic(host, port)

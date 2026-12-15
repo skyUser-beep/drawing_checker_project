@@ -1,6 +1,7 @@
 """Apply configured title-block, note, and dimension checks."""
 import re
 from .models import Finding
+from .ai.text_blocks import callout_blocks
 
 
 def run_rules(data, cfg, category):
@@ -39,12 +40,25 @@ def run_rules(data, cfg, category):
         out.append(Finding("WARNING", "R008", "No geometric tolerances (GD&T)",
                            f"No feature control frames found; GD&T is expected for the '{category}' category."))
 
-    # Thread callouts need explicit depth information; this remains a warning
-    # because thread semantics vary between drawing standards.
-    for t in data.texts:
-        if re.search(r"\bM\d+(\.\d+)?(x[\d.]+)?\b|UNC|UNF", t.text, re.I) and not re.search(
-                r"DEEP|THRU|THROUGH|DEPTH|↧", t.text, re.I):
+    # Callouts are read as whole blocks because OCR splits one note over several lines.
+    depth_words = r"DEEP|THRU|THROUGH|DEPTH|↧"
+    for block, pos in callout_blocks(data.texts):
+        where = pos if data.source == "dxf" else None
+        flat = " ".join(block.split())
+        # Thread callouts need explicit depth information; this remains a warning because
+        # thread semantics vary between drawing standards. External unified threads (class
+        # 1A/2A/3A, e.g. 1.125-12 UNF-2A) are a length on the shaft, not a hole depth.
+        if re.search(r"\bM\d+(\.\d+)?(x[\d.]+)?\b|UNC|UNF", flat, re.I) and not re.search(
+                depth_words, flat, re.I) and not re.search(r"\b[123]A\b", flat):
             out.append(Finding("WARNING", "R007", "Thread depth missing",
-                               f"Thread '{t.text.strip()}' has no depth or THRU specified.",
-                               location=t.pos if data.source == "dxf" else None))
+                               f"Thread '{flat}' has no depth or THRU specified.", location=where))
+        has_number = re.search(r"\d", flat)
+        if has_number and re.search(r"\bC\s?BORE\b|\bCOUNTER\s?BORE\b", flat, re.I) and not re.search(
+                depth_words, flat, re.I):
+            out.append(Finding("WARNING", "R009", "Counterbore depth missing",
+                               f"Counterbore callout '{flat}' has no depth.", location=where))
+        if has_number and re.search(r"\bCSK\b|\bC\s?SINK\b|\bCOUNTER\s?SINK\b", flat, re.I) and not re.search(
+                r"\d\s*(?:°|DEG)|ANGLE", flat, re.I):
+            out.append(Finding("WARNING", "R010", "Countersink angle missing",
+                               f"Countersink callout '{flat}' has no angle.", location=where))
     return out

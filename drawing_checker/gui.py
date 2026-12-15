@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QFileDialog, QComboBox
                                QTableWidget, QTableWidgetItem, QSplitter, QTextEdit, QWidget, QVBoxLayout,
                                QHBoxLayout, QPushButton, QLabel, QMessageBox, QInputDialog, QHeaderView,
                                QAbstractItemView)
-from .engine import load_config, verify
+from .engine import IMAGE_EXTS, load_config, verify
 from .report import render_svg, build_html
 from .history import HistoryDB
 from .review import ReviewStore
@@ -119,6 +119,12 @@ class MainWindow(QMainWindow):
         tb = self.addToolBar("main")
         self.cat = QComboBox(); self.cat.addItems(CATEGORIES); self.cat.setCurrentText("default")
         tb.addWidget(QLabel(" Category: ")); tb.addWidget(self.cat)
+        self.image_kind = QComboBox()
+        self.image_kind.addItem("2D drawing", "drawing")
+        self.image_kind.addItem(
+            "CAD inspection (manual review)", "cad_inspection"
+        )
+        tb.addWidget(QLabel(" Image workflow: ")); tb.addWidget(self.image_kind)
         self.use_hist = QComboBox(); self.use_hist.addItems(["Use history", "No history"])
         tb.addWidget(self.use_hist)
         for text, fn in (("Open drawing", self.open_file), ("Run", self.run),
@@ -145,7 +151,18 @@ class MainWindow(QMainWindow):
             return self.open_file()
         try:
             db = self.hist_path if self.use_hist.currentIndex() == 0 and os.path.isfile(self.hist_path) else None
-            self.data, self.findings, self.n_refs = verify(self.path, self.cat.currentText(), self.cfg, db)
+            image_kind = (
+                self.image_kind.currentData()
+                if os.path.splitext(self.path)[1].lower() in IMAGE_EXTS
+                else "drawing"
+            )
+            self.data, self.findings, self.n_refs = verify(
+                self.path,
+                self.cat.currentText(),
+                self.cfg,
+                db,
+                image_kind=image_kind,
+            )
         except Exception as e:
             QMessageBox.critical(self, "Verification failed", str(e)); return
         self.store.apply_remembered(os.path.basename(self.path), self.findings)
@@ -238,6 +255,13 @@ class MainWindow(QMainWindow):
             note.startswith("Image validation: likely_drawing")
             for note in self.data.notes
         ):
+            if self.data.image_kind == "cad_inspection":
+                message = (
+                    "CAD inspection images require their dedicated manual review "
+                    "workflow; 2D drawing sign-off is not available."
+                )
+                QMessageBox.warning(self, "Separate review required", message)
+                return
             message = (
                 self.findings[0].message
                 if self.findings else
@@ -248,7 +272,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot sign off", "Resolve all ERROR findings first."); return
         name, ok = QInputDialog.getText(self, "Sign off", "Engineer name:")
         if ok and name.strip():
-            self.store.save_run(os.path.basename(self.path), self.cat.currentText(), self.findings, self.path)
+            self.store.save_run(
+                os.path.basename(self.path),
+                self.cat.currentText(),
+                self.findings,
+                self.path,
+                image_kind=self.data.image_kind,
+            )
             rid = self.store.list_runs(1)[0][0]
             self.store.sign_off(rid, name)
             QMessageBox.information(self, "Signed off", f"Recorded sign-off by {name.strip()}.")

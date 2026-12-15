@@ -1,6 +1,7 @@
 """Load and run the local engineering-drawing image classifier."""
 
 import json
+import logging
 import os
 import pickle
 from pathlib import Path
@@ -16,6 +17,7 @@ _MODEL = None
 _MODEL_PATH = None
 _MODEL_INFO = None
 _LOAD_ERROR = None
+_LOGGER = logging.getLogger(__name__)
 
 
 def create_image_classifier():
@@ -113,7 +115,9 @@ def initialize_image_classifier(checkpoint_path=None):
         _MODEL = None
         _MODEL_PATH = None
         _MODEL_INFO = None
-        _LOAD_ERROR = "No local image classifier checkpoint was found."
+        _LOAD_ERROR = (
+            f"No local image classifier checkpoint was found in {DEFAULT_MODEL_DIR}."
+        )
         return None
     if _MODEL is not None and _MODEL_PATH == path:
         _LOAD_ERROR = None
@@ -140,7 +144,9 @@ def initialize_image_classifier(checkpoint_path=None):
         RuntimeError,
         ValueError,
     ) as exc:
-        raise RuntimeError(f"Could not load image classifier checkpoint: {path}") from exc
+        raise RuntimeError(
+            f"Could not load image classifier checkpoint {path}: {exc}"
+        ) from exc
 
     if not isinstance(checkpoint, dict):
         raise ValueError("Image classifier checkpoint must contain a dictionary.")
@@ -148,6 +154,25 @@ def initialize_image_classifier(checkpoint_path=None):
         raise ValueError("Image classifier checkpoint has an unsupported class order.")
     if checkpoint.get("architecture") != "drawing_image_cnn_v1":
         raise ValueError("Image classifier checkpoint has an unsupported architecture.")
+    image_size = checkpoint.get("image_size", IMAGE_SIZE)
+    if image_size != IMAGE_SIZE:
+        raise ValueError(
+            f"Image classifier checkpoint uses unsupported image size: {image_size}."
+        )
+    engineering_threshold = checkpoint.get(
+        "engineering_threshold", ENGINEERING_THRESHOLD
+    )
+    not_engineering_threshold = checkpoint.get(
+        "not_engineering_threshold", NON_ENGINEERING_THRESHOLD
+    )
+    if (
+        not isinstance(engineering_threshold, (int, float))
+        or not isinstance(not_engineering_threshold, (int, float))
+        or not 0 <= not_engineering_threshold < engineering_threshold <= 1
+    ):
+        raise ValueError(
+            "Image classifier checkpoint has invalid confidence thresholds."
+        )
     state_dict = checkpoint.get("state_dict")
     if not isinstance(state_dict, dict):
         raise ValueError("Image classifier checkpoint does not contain model weights.")
@@ -156,7 +181,9 @@ def initialize_image_classifier(checkpoint_path=None):
     try:
         model.load_state_dict(state_dict)
     except RuntimeError as exc:
-        raise ValueError("Image classifier checkpoint weights do not match its architecture.") from exc
+        raise ValueError(
+            "Image classifier checkpoint weights do not match its architecture."
+        ) from exc
     model.to("cpu")
     model.eval()
 
@@ -166,13 +193,9 @@ def initialize_image_classifier(checkpoint_path=None):
         "path": str(path),
         "version": str(checkpoint.get("version", "unknown")),
         "classes": list(CLASS_NAMES),
-        "image_size": int(checkpoint.get("image_size", IMAGE_SIZE)),
-        "engineering_threshold": float(
-            checkpoint.get("engineering_threshold", ENGINEERING_THRESHOLD)
-        ),
-        "not_engineering_threshold": float(
-            checkpoint.get("not_engineering_threshold", NON_ENGINEERING_THRESHOLD)
-        ),
+        "image_size": image_size,
+        "engineering_threshold": float(engineering_threshold),
+        "not_engineering_threshold": float(not_engineering_threshold),
     }
     _LOAD_ERROR = None
     return _MODEL_INFO
@@ -189,6 +212,9 @@ def initialize_image_classifier_safely(checkpoint_path=None):
         _MODEL_PATH = None
         _MODEL_INFO = None
         _LOAD_ERROR = str(exc)
+        _LOGGER.exception(
+            "Local image classifier checkpoint could not be loaded: %s", exc
+        )
         return None
 
 

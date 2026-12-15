@@ -224,12 +224,17 @@ engineering drawings from other images, then returns one of three outcomes:
 
 - **Likely engineering drawing:** confidence is at least 0.90; image OCR and geometry analysis may continue.
 - **Not an engineering drawing:** confidence is at most 0.10; drawing checks are stopped.
-- **Uncertain:** scores between those thresholds require manual review, and drawing results are withheld.
+- **Uncertain:** scores between those thresholds are combined with independent OCR and geometry evidence;
+  weak or conflicting evidence requires manual review, and drawing results are withheld.
 
 These are conservative score thresholds, not calibrated guarantees. Without a
 local checkpoint, the application uses the existing OCR/geometry evidence
 heuristic and sends weak evidence to manual review. It does not claim that the
 heuristic or an untrained model can reliably reject every unrelated image.
+OCR failure alone does not reject a drawing, and text or geometry evidence
+cannot override a confident classifier rejection. A missing or incompatible
+checkpoint is reported with its discovery/load reason in the application log;
+no untrained model is substituted.
 
 Initialize the dataset folders and a `groups.csv` template:
 
@@ -286,6 +291,15 @@ different groups or classes block validation so they cannot leak across splits.
 Non-drawing review categories,
 such as 3D CAD inspection screenshots, are kept outside the binary dataset
 until explicitly approved for a binary label.
+
+Before changing labels or source groups, generate a read-only inventory:
+
+    .\venv\Scripts\python.exe -m drawing_checker.ai.image_classification_dataset summary C:\drawing_dataset
+
+The summary reports physical and unique image counts, source groups, exact
+duplicates, missing group rows, the independent-group deficit for each split,
+and review-only CAD examples separately. It does not change dataset files or
+labels.
 
 Validate the dataset and create reproducible, group-aware splits:
 

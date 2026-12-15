@@ -170,6 +170,8 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
                     validation_status = "likely_drawing"
                 elif "not_engineering" in note:
                     validation_status = "not_engineering"
+                elif "cad_inspection" in note:
+                    validation_status = "cad_inspection"
                 elif "needs_review" in note:
                     validation_status = "needs_review"
                 elif "insufficient_evidence" in note:
@@ -224,22 +226,31 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
         preview = "<div class='empty'>Preview unavailable</div>"
 
     if data.source == "image" and validation_status != "likely_drawing":
-        message = (
-            "This image does not appear to be a valid engineering drawing. "
-            "Please upload an engineering drawing."
-            if validation_status == "not_engineering" else
-            "The image could not be confidently identified as an engineering drawing. "
-            "Please review it manually. No drawing checks were run."
-        )
+        if validation_status == "cad_inspection":
+            message = (
+                "This engineering-positive CAD inspection image requires dedicated "
+                "manual review. No 2D drawing checks were run."
+            )
+        elif validation_status == "not_engineering":
+            message = (
+                "This image does not appear to be a valid engineering drawing. "
+                "Please upload an engineering drawing."
+            )
+        else:
+            message = (
+                "The image could not be confidently identified as an engineering drawing. "
+                "Please review it manually. No drawing checks were run."
+            )
         fallback_notice = classifier_fallback_notice(data.notes)
-        if fallback_notice:
+        if fallback_notice and validation_status != "cad_inspection":
             message = f"{message} {fallback_notice}"
         body = (
-            "<div class='card'><h1>Image screening</h1>"
+            f"<div class='card'><h1>{'CAD inspection review' if validation_status == 'cad_inspection' else 'Image screening'}</h1>"
             f"<p class='lead'>{esc(message)}</p>{preview}</div>"
         )
         return shell(
-            f"Image screening - {Path(str(data.path)).name}",
+            f"{'CAD inspection review' if validation_status == 'cad_inspection' else 'Image screening'} "
+            f"- {Path(str(data.path)).name}",
             body,
             nav=interactive,
         )
@@ -451,6 +462,15 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
     script = _JS.replace("__RUN__", "null" if not interactive else str(int(run_id))).replace(
         "__LABELS__", json.dumps(STATUS_LABEL))
     return shell(f"Report - {Path(str(data.path)).name}", body, nav=interactive, script=script)
+
+
+def build_preview(data, findings):
+    """Preview payload for the React viewer: ``{'type': 'svg'|'image'|'none', 'content': str}``."""
+    if data.source in ("pdf", "image") and data.preview_png_b64:
+        return {"type": "image", "content": "data:image/png;base64," + data.preview_png_b64}
+    if data.source == "dxf" and data.dxf_path:
+        return {"type": "svg", "content": render_svg(data.dxf_path, findings, max_height="none")}
+    return {"type": "none", "content": ""}
 
 
 def write_report(path, dxf_path, data, findings, n_refs, category):

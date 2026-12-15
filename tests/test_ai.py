@@ -160,6 +160,40 @@ def test_non_engineering_status_uses_requested_message(tmp_path):
     )
 
 
+def test_cad_inspection_image_routes_to_manual_review_without_2d_analysis(
+    tmp_path, monkeypatch
+):
+    """CAD screenshots retain a preview but bypass OCR, geometry, and 2D checks."""
+    Image = pytest.importorskip("PIL.Image")
+    image_path = tmp_path / "cad-inspection.png"
+    Image.new("RGB", (240, 120), "gray").save(image_path)
+    monkeypatch.setattr(
+        "drawing_checker.pdf_input.recognize_text",
+        lambda image: pytest.fail("OCR should not run for CAD inspection routing"),
+    )
+    monkeypatch.setattr(
+        "drawing_checker.pdf_input.analyze_image",
+        lambda image: pytest.fail("2D geometry analysis should not run"),
+    )
+
+    data = extract_image(str(image_path), image_kind="cad_inspection")
+    data, findings, _ = verify(
+        str(image_path), "default", load_config(), data=data
+    )
+    report = build_html(data, findings, 0, "default")
+
+    assert data.image_kind == "cad_inspection"
+    assert data.preview_png_b64
+    assert not data.texts
+    assert not data.dimension_predictions
+    assert not data.image_geometry
+    assert [finding.code for finding in findings] == ["CAD001"]
+    assert "dedicated CAD inspection review workflow" in findings[0].message
+    assert "No 2D drawing checks were run." in report
+    assert "Title block" not in report
+    assert "Dimension candidates" not in report
+
+
 def test_geometry_relationships_and_repeated_circles_are_scale_free():
     """Primitive relationships and repeated circles use pixel-only evidence."""
     lines = [

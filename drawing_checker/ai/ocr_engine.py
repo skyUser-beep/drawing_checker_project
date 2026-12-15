@@ -1,9 +1,22 @@
-"""Run local Tesseract OCR and retain text positions and confidence."""
+"""Run local Tesseract OCR and retain text positions and confidence.
+
+Engineering drawings mix tiny italic numbers, symbols and long lines, so a single OCR setting
+cannot read every drawing. ``recognize_text`` therefore runs several complementary passes
+(different scale / binarization / page-segmentation mode), merges the recognised words, and
+rebuilds text lines from word geometry. Tuned and measured with ``drawing_checker.ai.benchmark``.
+
+Environment switches:
+    DC_OCR_STRATEGY = ensemble (default) | fast   ("fast" = the original single pass)
+    DC_OCR_PASSES   = "1:none:11,1:otsu:12,3:adapt:11"   (scale:binarize:psm, comma separated)
+    DC_OCR_REGIONS  = auto (default: images <= 500 px only) | on | off   (blob-level number pass)
+"""
 
 import os
+import re
 import shutil
 
-from .preprocessing import prepare_for_ocr
+from .preprocessing import prepare_for_ocr, variant_image
+from .text_regions import recognize_regions
 from ..models import TextInfo
 
 OCR_HELP = (
@@ -11,6 +24,22 @@ OCR_HELP = (
     "winget install -e --id UB-Mannheim.TesseractOCR), then install "
     "pytesseract and Pillow. Set TESSERACT_CMD if it is not on PATH."
 )
+
+# (scale, binarize, psm). Measured on benchmarks/reference_drawings: native-scale sparse-text
+# passes read large drawings best, the 3x adaptive pass rescues small and low-contrast text.
+DEFAULT_PASSES = (
+    (1.0, None, 11),
+    (1.0, "otsu", 12),
+    (3.0, "adapt", 11),
+    (3.0, "adapt", 3),
+)
+_MIN_WORD_CONFIDENCE = 25.0
+
+# Tesseract often reads the diameter symbol as one of these glyphs before a number.
+_DIAMETER_MISREAD = re.compile(r"(?<![\w.])[@©®Θθ⊘∅](?=\s?\.?\d)")
+# "05.90" is not a number anyone writes: a leading 0 glued to a non-zero digit and a decimal point
+# is the diameter symbol (Ø) misread as zero.
+_ZERO_FOR_DIAMETER = re.compile(r"(?<![\w.])0(?=[1-9]\d*\.\d)")
 
 
 def _tesseract():
@@ -37,8 +66,26 @@ def _tesseract():
     return pytesseract, Output
 
 
-def recognize_text(image, min_side=2000, max_side=8000):
-    """Recognize text lines and map their positions to the source image."""
+def normalize_ocr_text(text):
+    """Repair systematic OCR misreads without changing real content."""
+    text = _ZERO_FOR_DIAMETER.sub("Ø", _DIAMETER_MISREAD.sub("Ø", text))
+    return re.sub(r"\s{2,}", " ", text).strip()
+
+
+def _passes():
+    """Return the configured (scale, binarize, psm) passes."""
+    raw = os.environ.get("DC_OCR_PASSES", "").strip()
+    if not raw:
+        return DEFAULT_PASSES
+    passes = []
+    for item in raw.split(","):
+        scale, binarize, psm = item.strip().split(":")
+        passes.append((float(scale), None if binarize.lower() == "none" else binarize, int(psm)))
+    return tuple(passes)
+
+
+def _recognize_single(image, min_side, max_side):
+    """Original behaviour: one upscaled page-segmentation-6 pass (``strategy='fast'``)."""
     pytesseract, output = _tesseract()
     processed, scale = prepare_for_ocr(image, min_side=min_side, max_side=max_side)
     result = pytesseract.image_to_data(
@@ -53,19 +100,13 @@ def recognize_text(image, min_side=2000, max_side=8000):
             continue
         if not text or confidence <= 0:
             continue
-
-        key = (
-            result["block_num"][i],
-            result["par_num"][i],
-            result["line_num"][i],
-        )
+        key = (result["block_num"][i], result["par_num"][i], result["line_num"][i])
         # Tesseract reports coordinates on the resized image. Undo that scale
         # so previews and geometry continue to use original-image pixels.
         left = result["left"][i] / scale
         top = result["top"][i] / scale
         right = (result["left"][i] + result["width"][i]) / scale
         bottom = (result["top"][i] + result["height"][i]) / scale
-        # Combine word boxes by Tesseract's block/paragraph/line identity.
         line = lines.setdefault(
             key,
             {"words": [], "confidences": [], "left": left, "top": top,
@@ -93,3 +134,118 @@ def recognize_text(image, min_side=2000, max_side=8000):
                 )
             )
     return recognized
+
+
+def _collect_words(image, scale, binarize, psm, pytesseract, output):
+    """One OCR pass -> words as dicts in original-image pixel coordinates."""
+    processed, scale, pad = variant_image(image, scale, binarize)
+    data = pytesseract.image_to_data(
+        processed, config=f"--oem 3 --psm {psm}", output_type=output.DICT
+    )
+    words = []
+    for i, raw in enumerate(data["text"]):
+        text = raw.strip()
+        try:
+            conf = float(data["conf"][i])
+        except (ValueError, TypeError):
+            continue
+        if not text or conf < _MIN_WORD_CONFIDENCE:
+            continue
+        x0 = (data["left"][i] - pad) / scale
+        y0 = (data["top"][i] - pad) / scale
+        words.append({"text": text, "conf": conf, "x0": x0, "y0": y0,
+                      "x1": x0 + data["width"][i] / scale, "y1": y0 + data["height"][i] / scale})
+    return words
+
+
+def _overlap(a, b):
+    """Intersection area divided by the smaller box area."""
+    iw = min(a["x1"], b["x1"]) - max(a["x0"], b["x0"])
+    ih = min(a["y1"], b["y1"]) - max(a["y0"], b["y0"])
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    small = min((a["x1"] - a["x0"]) * (a["y1"] - a["y0"]), (b["x1"] - b["x0"]) * (b["y1"] - b["y0"]))
+    return (iw * ih) / small if small > 0 else 0.0
+
+
+def _merge_words(passes_words):
+    """Union words from several passes; for overlapping boxes keep the more confident reading."""
+    merged = []
+    for words in passes_words:
+        for word in words:
+            for index, kept in enumerate(merged):
+                if _overlap(word, kept) > 0.5:
+                    if word["conf"] > kept["conf"]:
+                        merged[index] = word
+                    break
+            else:
+                merged.append(word)
+    return merged
+
+
+def _median_height(words):
+    """Median word height: robust against one oversized noise box."""
+    heights = sorted(w["y1"] - w["y0"] for w in words)
+    return max(1.0, heights[len(heights) // 2])
+
+
+def _build_lines(words):
+    """Group words into text lines by row position and horizontal gap."""
+    if not words:
+        return []
+    words = sorted(words, key=lambda w: (w["y0"] + w["y1"]) / 2)
+    rows, current = [], [words[0]]
+    for word in words[1:]:
+        height = _median_height(current + [word])
+        centre = sum((w["y0"] + w["y1"]) / 2 for w in current) / len(current)
+        # Words of one line share a baseline; adjacent lines are about one text height apart.
+        if abs((word["y0"] + word["y1"]) / 2 - centre) <= 0.4 * height:
+            current.append(word)
+        else:
+            rows.append(current)
+            current = [word]
+    rows.append(current)
+
+    lines = []
+    for row in rows:
+        row.sort(key=lambda w: w["x0"])
+        group = [row[0]]
+        for word in row[1:]:
+            height = _median_height(group + [word])
+            if word["x0"] - group[-1]["x1"] <= 2.5 * height:
+                group.append(word)
+            else:
+                lines.append(group)
+                group = [word]
+        lines.append(group)
+
+    recognized = []
+    for group in lines:
+        text = normalize_ocr_text(" ".join(w["text"] for w in group))
+        if not text:
+            continue
+        x0, y0 = min(w["x0"] for w in group), min(w["y0"] for w in group)
+        x1, y1 = max(w["x1"] for w in group), max(w["y1"] for w in group)
+        confidence = sum(w["conf"] for w in group) / len(group) / 100
+        recognized.append(TextInfo(text=text, pos=(x0, y0),
+                                   confidence=max(0.0, min(1.0, confidence)),
+                                   bbox=(x0, y0, x1, y1)))
+    recognized.sort(key=lambda t: (round(t.pos[1] / 10), t.pos[0]))
+    return recognized
+
+
+def recognize_text(image, min_side=2000, max_side=8000, strategy=None):
+    """Recognize text lines and map their positions to the source image."""
+    strategy = (strategy or os.environ.get("DC_OCR_STRATEGY", "ensemble")).lower()
+    if strategy == "fast":
+        return _recognize_single(image, min_side, max_side)
+    pytesseract, output = _tesseract()
+    collected = []
+    for scale, binarize, psm in _passes():
+        # Never let one pass push the image beyond the memory bound.
+        scale = min(scale, max_side / max(image.size))
+        collected.append(_collect_words(image, scale, binarize, psm, pytesseract, output))
+    mode = os.environ.get("DC_OCR_REGIONS", "auto").lower()
+    if mode == "on" or (mode == "auto" and min(image.size) <= 500):
+        collected.append(recognize_regions(image, pytesseract, output))
+    return _build_lines(_merge_words(collected))

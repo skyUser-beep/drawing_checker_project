@@ -30,6 +30,17 @@ class HistoryDB:
                          (drawing_id, category, int(approved), json.dumps(_features(data))))
         self.con.commit()
 
+    def list(self):
+        """Return stored reference drawings for the API."""
+        return [{"id": r[0], "category": r[1], "approved": bool(r[2])}
+                for r in self.con.execute("SELECT id,category,approved FROM drawings ORDER BY id")]
+
+    def delete(self, drawing_id):
+        """Delete one reference drawing; returns True if it existed."""
+        cur = self.con.execute("DELETE FROM drawings WHERE id=?", (drawing_id,))
+        self.con.commit()
+        return cur.rowcount > 0
+
     def similar(self, category, feats, size_tol, k):
         """Return the closest approved drawings within a relative size threshold."""
         rows = self.con.execute(
