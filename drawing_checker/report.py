@@ -255,7 +255,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
             nav=interactive,
         )
     
-    # ---- OCR extracted text (image input only)
+    # OCR extracted text (image input only)
     ocr_section = ""
 
     if data.source == "image":
@@ -398,7 +398,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
     if not cards:
         cards.append("<div class='card empty'>No issues found. Nice work.</div>")
 
-    # ---- title block + meta
+    # title block + meta
     missing = "<span class='pill err'>missing</span>"
     tb_rows = "".join(
         f"<dt>{esc(k.replace('_', ' ').title())}</dt><dd>{esc(v) if v else missing}</dd>"
@@ -407,7 +407,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
             f"<dt>Units</dt><dd>{esc(data.units)}</dd><dt>Approved refs</dt><dd>{n_refs}</dd>"
             f"<dt>Generated</dt><dd>{datetime.now():%Y-%m-%d %H:%M}</dd>")
 
-    # ---- sign-off
+    # sign-off
     if signoff:
         sign = f"<div class='banner ok'>Signed off by {esc(signoff)}. Final engineering approval recorded.</div>"
         state = "<span id='state' data-signed='1' class='pill ok'>Signed off</span>"

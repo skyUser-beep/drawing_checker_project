@@ -40,7 +40,7 @@ class ReviewStore:
             )
             self.con.commit()
 
-    # --- runs ---
+    # runs
     def save_run(self, filename, category, findings, source="", image_kind="drawing"):
         """Save a verification run and return its database ID."""
         if image_kind not in ("drawing", "cad_inspection"):
@@ -114,7 +114,7 @@ class ReviewStore:
         self.con.execute("UPDATE runs SET signoff=?, signed_at=? WHERE id=?", (engineer.strip(), time.time(), run_id))
         self.con.commit()
 
-    # --- remembered decisions (e.g. "not applicable" persists on the next revision) ---
+    # remembered decisions (e.g. "not applicable" persists on the next revision) 
     def remember(self, drawing, finding, reviewer=""):
         """Persist a decision key for reuse on a later run of the same drawing."""
         self.con.execute("INSERT OR REPLACE INTO decisions VALUES(?,?,?,?,?,?)",

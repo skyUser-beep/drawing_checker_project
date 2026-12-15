@@ -23,7 +23,7 @@ def codes(texts, category="plate", source="image"):
     return [f.code for f in run_rules(data, load_config(), category)]
 
 
-# ---------------------------------------------------------------- OCR helpers
+# OCR helpers
 def test_normalize_ocr_text_repairs_diameter_symbol():
     assert normalize_ocr_text("@.406") == "Ø.406"
     assert normalize_ocr_text("©.281 CSK") == "Ø.281 CSK"
@@ -43,7 +43,7 @@ def test_build_lines_keeps_stacked_lines_separate():
     assert [t.text for t in _build_lines(words)] == ["UNLESS OTHERWISE", "SURFACE FINISH"]
 
 
-# ---------------------------------------------------------------- title block
+# title block
 def test_title_block_accepts_dash_separators_and_trims_neighbour_cells():
     tb = parse_title_block([TextInfo("MATERIAL \u2014 AISI 1020 NO. REQD - 4", (0, 0)),
                             TextInfo("SCALE \u2014 1 : 2 DRAWN - J. HELSEL", (0, 20))])
@@ -55,7 +55,7 @@ def test_revision_label_text_is_not_a_revision_value():
     assert parse_title_block([TextInfo("REV: B", (0, 0))])["revision"] == "B"
 
 
-# ---------------------------------------------------------------- callout rules
+# callout rules
 def block(*lines):
     """OCR-like stacked lines that belong to one callout."""
     return [TextInfo(t, (10, 10 + i * 12), bbox=(10, 10 + i * 12, 90, 20 + i * 12))
@@ -87,7 +87,7 @@ def test_callout_blocks_do_not_merge_distant_text():
     assert len(callout_blocks(far)) == 2
 
 
-# ---------------------------------------------------------------- image validation gate
+# image validation gate
 def test_validator_confirms_drawing_vocabulary_but_not_ordinary_prose():
     drawing = [TextInfo(t, (0, 0)) for t in (
         "Ø.625 CBORE X .25 DEEP", ".250-20 UNC-2B", "UNLESS OTHERWISE SPECIFIED TOLERANCES \u00b1.02",
@@ -99,7 +99,7 @@ def test_validator_confirms_drawing_vocabulary_but_not_ordinary_prose():
     assert validate_drawing_image(prose, {})[0] != "likely_drawing"
 
 
-# ---------------------------------------------------------------- reference benchmark
+# reference benchmark
 BENCH = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "reference_drawings")
 
 

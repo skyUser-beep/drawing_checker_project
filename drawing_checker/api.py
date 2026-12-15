@@ -272,7 +272,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             raise HTTPException(404, "Not found")
         return {"ok": True}
 
-    # ---- React single-page app (only when built)
+    # React single-page app (only when built)
     if (dist / "index.html").exists():
         if (dist / "assets").exists():
             app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
