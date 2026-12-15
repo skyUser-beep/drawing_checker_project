@@ -7,6 +7,7 @@ from .ai.dimension_parser import infer_drawing_unit, parse_dimensions
 from .ai.dimension_association import associate_dimensions
 from .ai.geometry_detector import GeometryUnavailable, analyze_image
 from .ai.ocr_engine import recognize_text
+from .ai.image_validator import validate_drawing_image
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp")
 OCR_HELP = ("OCR needs the Tesseract program. Windows: winget install -e --id UB-Mannheim.TesseractOCR "
@@ -75,18 +76,32 @@ def extract_image(path) -> DrawingData:
         max(1, round(img.width * preview_scale)),
         max(1, round(img.height * preview_scale)),
     )
+    
     ocr_available = True
-    # OCR is optional for geometry-only viewing: an unavailable OCR program is
-    # recorded as a limitation so OpenCV can still provide pixel candidates.
+
+    # OCR is optional for geometry-only viewing.
     try:
         data.texts = recognize_text(img)
     except RuntimeError as exc:
         ocr_available = False
         data.notes.append(f"Image input: OCR unavailable: {exc}")
+
+    # Detect geometry before validating the image.
     try:
         data.image_geometry = analyze_image(img)
     except GeometryUnavailable as exc:
         data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
+
+    # Validate using both OCR and geometry evidence.
+    if ocr_available:
+        validation_status, validation_message, validation_score = (
+            validate_drawing_image(data.texts, data.image_geometry)
+        )
+
+        data.notes.append(
+            f"Image validation: {validation_status} "
+            f"(score: {validation_score}) - {validation_message}"
+        )
     model_path = os.environ.get("DC_SYMBOL_MODEL")
     if model_path:
         from .ai.symbol_detector import detect_symbols

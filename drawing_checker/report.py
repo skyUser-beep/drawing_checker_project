@@ -117,10 +117,30 @@ function recount(){const c={ERROR:0,WARNING:0,SUGGESTION:0};let done=0,n=0;
  $$('.fnd').forEach(e=>{n++;if(e.dataset.status==='open')c[e.dataset.sev]++;else done++});
  $('#nE').textContent=c.ERROR;$('#nW').textContent=c.WARNING;$('#nS').textContent=c.SUGGESTION;
  $('#pr').style.width=(n?done/n*100:100)+'%';$('#prt').textContent=done+' of '+n+' resolved';
- const st=$('#state');if(st&&!st.dataset.signed){st.className='pill '+(c.ERROR?'err':'warn');
-  st.textContent=c.ERROR?('Not ready: '+c.ERROR+' open error'+(c.ERROR>1?'s':'')):'Ready for sign-off'}
- const b=$('#signbtn');if(b){b.disabled=c.ERROR>0;$('#signhint').textContent=c.ERROR>0?
-  c.ERROR+' error(s) still open. Resolve them to enable sign-off.':'All errors resolved. Enter your name and sign off.'}}
+ const st=$('#state');
+const imageBlocked=!!(
+ st &&
+ st.dataset.image==='1' &&
+ st.dataset.validation!=='likely_drawing'
+);
+
+if(st&&!st.dataset.signed){
+ st.className='pill '+(c.ERROR||imageBlocked?'err':'warn');
+ st.textContent=c.ERROR
+  ?('Not ready: '+c.ERROR+' open error'+(c.ERROR>1?'s':''))
+  :(imageBlocked?'Manual review required':'Ready for sign-off');
+}
+
+const b=$('#signbtn');
+if(b){
+ b.disabled=c.ERROR>0||imageBlocked;
+ $('#signhint').textContent=c.ERROR>0
+  ?c.ERROR+' error(s) still open. Resolve them first.'
+  :(imageBlocked
+   ?'Image validation is not confirmed. Manual review is required.'
+   :'All errors resolved. Enter your name and sign off.');
+}
+}
 async function setStatus(i,s){if(RUN===null)return;let note='';
  if(s==='corrected'){note=prompt('Enter the corrected reading or symbol:');if(note===null)return}
  const r=await fetch('/api/run/'+RUN+'/finding/'+i,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:s,note})});
@@ -249,9 +269,46 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
                 "<div class='scroll-x'><table><thead><tr><th>Class</th><th>Confidence</th>"
                 f"</tr></thead><tbody>{symbol_rows}</tbody></table></div>"
             )
+        validation_status = "not_checked"
+        validation_message = "Image validation was not performed."
+
+        for note in data.notes:
+            if note.startswith("Image validation:"):
+                validation_message = note.replace("Image validation:", "").strip()
+                if "likely_drawing" in note:
+                    validation_status = "likely_drawing"
+                elif "needs_review" in note:
+                    validation_status = "needs_review"
+                elif "insufficient_evidence" in note:
+                    validation_status = "insufficient_evidence"
+
+        validation_colors = {
+            "likely_drawing": "#188038",
+            "needs_review": "#b7791f",
+            "insufficient_evidence": "#b7791f",
+            "not_checked": "#666666",
+        }
+
+        validation_labels = {
+            "likely_drawing": "Likely engineering drawing",
+            "needs_review": "Manual review recommended",
+            "insufficient_evidence": "Insufficient evidence",
+            "not_checked": "Not checked",
+        }
+
+        validation_section = (
+            "<div style='padding:12px;margin-bottom:14px;"
+            "border-left:4px solid "
+            f"{validation_colors[validation_status]};background:#f5f5f5'>"
+            f"<strong>Image validation: "
+            f"{validation_labels[validation_status]}</strong>"
+            f"<p>{html.escape(validation_message)}</p>"
+            "</div>"
+        )
         ocr_section = f"""
         <div class="card">
             <h2>OCR Extracted Text</h2>
+            {validation_section}
             <ul>{ocr_rows}</ul>
             <h3>Dimension candidates</h3>
             <div class="scroll-x"><table><thead><tr><th>Value</th><th>Unit</th>
@@ -309,7 +366,12 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
         sign = f"<div class='banner ok'>Signed off by {esc(signoff)}. Final engineering approval recorded.</div>"
         state = "<span id='state' data-signed='1' class='pill ok'>Signed off</span>"
     else:
-        state = "<span id='state' class='pill warn'>Review pending</span>"
+        state = (
+            f"<span id='state' class='pill warn' "
+            f"data-validation='{validation_status}' "
+            f"data-image='{1 if data.source == 'image' else 0}'>"
+            "Review pending</span>"
+        )
         if interactive:
             sign = ("<div class='signbox'><h3 style='margin-top:0'>Final engineering approval</h3>"
                     "<div class='row'><input id='eng' placeholder='Engineer name'/>"

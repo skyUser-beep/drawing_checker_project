@@ -187,15 +187,66 @@ def create_app(data_dir=DATA_DIR):
             raise HTTPException(400, str(e))
         return {"ok": True}
 
+    
     @app.post("/api/run/{run_id}/signoff")
     async def signoff(run_id: int, request: Request):
-        """Record engineer sign-off after the review store checks open errors."""
+        """Record sign-off only after source validation and review checks."""
+        run = store.get_run(run_id)
+
+        if not run:
+            return JSONResponse(
+                {"detail": "Run not found."},
+                status_code=404,
+            )
+
+        source = run.get("source")
+
+        # The original file must be available for fresh validation.
+        if not source or not os.path.isfile(source):
+            return JSONResponse(
+                {"detail": "Original source file is unavailable. Sign-off cannot be verified."},
+                status_code=409,
+            )
+
+        try:
+            data = load_drawing(source, cfg)
+        except Exception:
+            return JSONResponse(
+                {"detail": "Source file could not be revalidated. Sign-off is blocked."},
+                status_code=409,
+            )
+
+        # Raster images require confirmed automated screening.
+        if data.source == "image":
+            validation_status = "not_checked"
+
+            for note in data.notes:
+                if note.startswith("Image validation:"):
+                    validation_status = (
+                        note.split(":", 1)[1].strip().split()[0]
+                    )
+                    break
+
+            if validation_status != "likely_drawing":
+                return JSONResponse(
+                    {
+                        "detail": (
+                            "Image validation is not confirmed. "
+                            "Manual review is required before sign-off."
+                        )
+                    },
+                    status_code=409,
+                )
+
         body = await request.json()
+
         try:
             store.sign_off(run_id, body.get("engineer", ""))
         except ValueError as e:
             return JSONResponse({"detail": str(e)}, status_code=400)
+
         return {"ok": True}
+
 
     # runs
     @app.get("/runs", response_class=HTMLResponse)
