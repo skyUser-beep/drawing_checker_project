@@ -1,5 +1,6 @@
 """Route drawing inputs through the shared validation pipeline."""
 import os
+import re
 import yaml  # Reads the user-editable standards and threshold configuration.
 from .extractor import extract
 from .pdf_input import extract_pdf, extract_image, IMAGE_EXTS, OCRUnavailable
@@ -23,7 +24,7 @@ def load_config(path=None):
         return yaml.safe_load(f)
 
 
-def load_drawing(path, cfg, image_kind="drawing"):
+def load_drawing(path, cfg, image_kind="drawing", confirmed_by=None):
     """Load a supported drawing with its format-specific reader."""
     ext = os.path.splitext(path)[1].lower()
     if ext not in SUPPORTED:
@@ -39,10 +40,10 @@ def load_drawing(path, cfg, image_kind="drawing"):
     if ext == ".pdf":
         return extract_pdf(path)
     if ext in (".jpg", ".jpeg", ".png"):
-        return extract_image(path, image_kind=image_kind)
+        return extract_image(path, image_kind=image_kind, confirmed_by=confirmed_by)
     if ext in IMAGE_EXTS:
         try:
-            return extract_image(path, image_kind=image_kind)
+            return extract_image(path, image_kind=image_kind, confirmed_by=confirmed_by)
         except OCRUnavailable as e:
             raise RuntimeError(str(e))
     if ext == ".dwg":
@@ -60,10 +61,11 @@ def verify(
     db_path=None,
     data=None,
     image_kind="drawing",
+    confirmed_by=None,
 ):
     """Run drawing checks and return data, findings, and reference count."""
     cfg = cfg or load_config()
-    data = data or load_drawing(path, cfg, image_kind=image_kind)
+    data = data or load_drawing(path, cfg, image_kind=image_kind, confirmed_by=confirmed_by)
     if data.source == "image" and data.image_kind == "cad_inspection":
         return data, [
             Finding(
@@ -182,6 +184,20 @@ def verify(
                 "Compare the highlighted region with the source drawing; accept, reject, or mark corrected."
             ),
         ))
+
+    # Audit trail: an engineer overrode the automatic image screening.
+    for note in data.notes:
+        match = re.search(r"Manually confirmed as an engineering drawing by (.+?)\. Automatic screening was bypassed", note)
+        if match:
+            findings.append(Finding(
+                "SUGGESTION",
+                "IMG002",
+                "Manually confirmed as an engineering drawing",
+                f"{match.group(1)} confirmed this image as an engineering drawing; automatic screening "
+                "was bypassed. OCR text, dimension candidates and geometry are unscreened, so check each "
+                "candidate against the original.",
+            ))
+            break
 
     n_refs = 0
     if db_path and data.source == "dxf":

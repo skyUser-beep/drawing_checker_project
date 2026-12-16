@@ -1,5 +1,6 @@
 """Parse dimension candidates and units from extracted drawing text."""
 
+import dataclasses
 import re
 
 from ..models import DimensionPrediction
@@ -98,6 +99,14 @@ def parse_dimensions(texts, default_unit=None):
                 if bbox
                 else text_info.pos
             )
+            # "6312-18" is a thread size or part code, not 6312 with a -18 tolerance. Real tolerances
+            # carry a decimal point or a +/- sign.
+            if (
+                tolerance_text is not None
+                and re.fullmatch(r"-\s*\d+", tolerance_text.strip())
+                and "." not in match.group("value")
+            ):
+                continue
             tolerance_value = (
                 re.search(_VALUE, tolerance_text).group(0)
                 if tolerance_text is not None else None
@@ -116,4 +125,35 @@ def parse_dimensions(texts, default_unit=None):
                     ),
                 )
             )
-    return predictions
+    return _flag_possible_diameter_misreads(predictions)
+
+
+_LEADING_DOT_DIAMETER = re.compile(r"(?:Ø|⌀|φ)\s*\.\d", re.IGNORECASE)
+_SINGLE_DIGIT_THREE_DECIMALS = re.compile(r"\d\.\d{3}")
+
+
+def _flag_possible_diameter_misreads(predictions):
+    """Send look-alike values to manual review when the drawing writes diameters as ``Ø.406``.
+
+    OCR often reads the diameter symbol as a digit (``Ø.281`` -> ``6.281``). A bare single-digit,
+    three-decimal value cannot be told apart from a real ``6.281`` by text alone. When the same
+    drawing consistently writes diameters with a leading decimal point, such values are capped
+    below the review threshold instead of being presented as confident candidates.
+    """
+    styled = sum(
+        1 for p in predictions
+        if p.dtype == "diameter" and _LEADING_DOT_DIAMETER.match(p.raw_text)
+    )
+    if styled < 2:
+        return predictions
+    result = []
+    for p in predictions:
+        suspicious = (
+            p.dtype == "linear"
+            and _SINGLE_DIGIT_THREE_DECIMALS.fullmatch(p.raw_text)
+            and (p.confidence is None or p.confidence >= REVIEW_CONFIDENCE)
+        )
+        result.append(
+            dataclasses.replace(p, confidence=REVIEW_CONFIDENCE - 0.1) if suspicious else p
+        )
+    return result

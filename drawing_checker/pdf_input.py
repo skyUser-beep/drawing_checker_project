@@ -65,11 +65,19 @@ def _b64_png(img, max_side=1600):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def extract_image(path, image_kind="drawing") -> DrawingData:
-    """Extract OCR, dimension candidates, and pixel geometry from an image."""
+def extract_image(path, image_kind="drawing", confirmed_by=None) -> DrawingData:
+    """Extract OCR, dimension candidates, and pixel geometry from an image.
+
+    ``confirmed_by`` is the name of an engineer who has looked at the image and states that it is a
+    2D engineering drawing. It bypasses the automatic screening gate (and is recorded in the
+    validation note and as an IMG002 finding); OCR and geometry are then unscreened candidates.
+    """
     from PIL import Image
     if image_kind not in ("drawing", "cad_inspection"):
         raise ValueError(f"Unsupported image kind '{image_kind}'.")
+    confirmed_by = " ".join((confirmed_by or "").split())[:80]     # one line, bounded length
+    if confirmed_by and image_kind != "drawing":
+        raise ValueError("Manual drawing confirmation applies only to the 2D drawing workflow.")
     data = DrawingData(path=path, source="image")
     data.image_kind = image_kind
     img = Image.open(path).convert("RGB")
@@ -88,7 +96,7 @@ def extract_image(path, image_kind="drawing") -> DrawingData:
         )
         return data
 
-    has_classifier = classifier_available()
+    has_classifier = classifier_available() and not confirmed_by
     initial_validation = None
     if has_classifier:
         validation_status, validation_message, validation_score = (
@@ -114,7 +122,13 @@ def extract_image(path, image_kind="drawing") -> DrawingData:
     except GeometryUnavailable as exc:
         data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
 
-    if has_classifier and initial_validation[0] != "likely_drawing":
+    if confirmed_by:
+        validation_status = "likely_drawing"
+        data.notes.append(
+            "Image validation: likely_drawing (score: manual) - Manually confirmed as an "
+            f"engineering drawing by {confirmed_by}. Automatic screening was bypassed."
+        )
+    elif has_classifier and initial_validation[0] != "likely_drawing":
         validation_status, validation_message, validation_score = (
             validate_drawing_image(data.texts, data.image_geometry, image=img)
         )

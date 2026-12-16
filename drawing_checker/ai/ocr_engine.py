@@ -40,6 +40,10 @@ _DIAMETER_MISREAD = re.compile(r"(?<![\w.])[@©®Θθ⊘∅](?=\s?\.?\d)")
 # "05.90" is not a number anyone writes: a leading 0 glued to a non-zero digit and a decimal point
 # is the diameter symbol (Ø) misread as zero.
 _ZERO_FOR_DIAMETER = re.compile(r"(?<![\w.])0(?=[1-9]\d*\.\d)")
+# "B.406": a letter glued to a decimal point is the diameter symbol, not a part code.
+_B_FOR_DIAMETER = re.compile(r"(?<![\w.])B(?=\.\d)")
+# ".250-20 UNC-2B" read as "-250-20 UNC-2B": the decimal point became a dash.
+_DASH_FOR_POINT = re.compile(r"(?<![\w.])[-\u2013]\s?(?=\d{3}-\d{2}\s*UN[CF])", re.IGNORECASE)
 
 
 def _tesseract():
@@ -69,6 +73,7 @@ def _tesseract():
 def normalize_ocr_text(text):
     """Repair systematic OCR misreads without changing real content."""
     text = _ZERO_FOR_DIAMETER.sub("Ø", _DIAMETER_MISREAD.sub("Ø", text))
+    text = _DASH_FOR_POINT.sub(".", _B_FOR_DIAMETER.sub("Ø", text))
     return re.sub(r"\s{2,}", " ", text).strip()
 
 

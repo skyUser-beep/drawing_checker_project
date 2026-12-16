@@ -201,6 +201,55 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                     os.remove(source_path)
         return {"ok": True}
 
+    @app.post("/api/runs/{run_id}/confirm-drawing")
+    async def confirm_drawing(run_id: int, request: Request):
+        """An engineer states that a held-back image IS a 2D drawing; re-run the full analysis.
+
+        The automatic screening gate stays the default. This is an explicit, named override that is
+        recorded in the run (IMG002 finding + validation note). Previous review decisions are reset,
+        because the new findings are a different set.
+        """
+        body = await request.json()
+        engineer = (body.get("engineer") or "").strip()
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found")
+        if not engineer:
+            raise HTTPException(400, "Your name is required to confirm an image as a drawing.")
+        if run["image_kind"] != "drawing":
+            raise HTTPException(409, "Only the 2D drawing workflow can be confirmed manually.")
+        if run["signoff"]:
+            raise HTTPException(409, "This run is already signed off.")
+        path = cache_path(run_id)
+        info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        if info is None or info.get("source_type") != "image":
+            raise HTTPException(409, "Only image runs can be confirmed manually.")
+        if info["validation"]["status"] == "likely_drawing":
+            raise HTTPException(409, "This image is already confirmed as a drawing.")
+        if info["validation"]["status"] == "not_engineering":
+            raise HTTPException(409, "The local classifier is confident this is not an engineering drawing, "
+                                     "so manual confirmation is not offered.")
+        if not os.path.isfile(run["source"]):
+            raise HTTPException(410, "The source file for this run is no longer available.")
+        try:
+            data, findings, n_refs = verify(run["source"], run["category"], cfg,
+                                            hist_path, confirmed_by=engineer)
+        except Exception as exc:
+            raise HTTPException(400, str(exc))
+        store.apply_remembered(run["filename"], findings)
+        store.con.execute("UPDATE runs SET findings=? WHERE id=?",
+                          (json.dumps([f.to_dict() for f in findings]), run_id))
+        store.con.commit()
+        status, message = validation_of(data)
+        path.write_text(json.dumps({
+            "preview": build_preview(data, findings),
+            "image": image_overlay(data, findings),
+            "title_block": data.title_block, "units": data.units, "source_type": data.source,
+            "image_kind": data.image_kind, "n_refs": n_refs, "notes": data.notes,
+            "validation": {"status": status, "message": message},
+        }), encoding="utf-8")
+        return {"id": run_id, "validation": status, "counts": counts([f.to_dict() for f in findings])}
+
     @app.patch("/api/runs/{run_id}/findings/{index}")
     async def set_status(run_id: int, index: int, request: Request):
         """Record accept / reject / corrected / not-applicable / reopen for one finding."""

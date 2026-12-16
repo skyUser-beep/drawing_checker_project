@@ -10,8 +10,17 @@ def run_rules(data, cfg, category):
     out = []
     tb = data.title_block
 
-    for field in cfg["required_title_block"]:
-        if not tb.get(field):
+    required = cfg["required_title_block"]
+    missing = [field for field in required if not tb.get(field)]
+    if data.source in ("image", "pdf") and len(missing) == len(required):
+        # Nothing at all was read from the title block. Four identical errors would be noise: a detail
+        # view or figure may have no title block, and a poor scan may simply not be readable.
+        out.append(Finding("WARNING", "R011", "No title block detected",
+                           f"None of the title-block fields ({', '.join(required)}) could be read. If this "
+                           "drawing has a title block, rescan at 300 DPI or more; if it is a detail view, "
+                           "mark this finding not applicable."))
+    else:
+        for field in missing:
             out.append(Finding("ERROR", "R001", f"{field.replace('_', ' ').title()} not specified",
                                f"Title block field '{field}' is missing or empty."))
 
