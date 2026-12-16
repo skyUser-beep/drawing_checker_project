@@ -355,7 +355,7 @@ def create_app(data_dir=DATA_DIR):
 
         return RedirectResponse("/runs", status_code=303)
 
-    # approved history
+    # approved history   
     @app.get("/history", response_class=HTMLResponse)
     def history():
         """Show and manage approved drawing references."""
@@ -373,67 +373,100 @@ def create_app(data_dir=DATA_DIR):
                 category_counts[category] += 1
 
         total_drawings = len(drawings)
-        total_categories = sum(1 for count in category_counts.values() if count > 0)
+        total_categories = sum(
+            1 for count in category_counts.values() if count > 0
+        )
 
         cat_opts = "".join(
             f"<option value='{esc(k)}'>{esc(t)}</option>"
             for k, t, _ in CATEGORIES
         )
 
-        rows = ""
+        cards = ""
 
         for drawing_id, category in drawings:
             safe_id = esc(drawing_id)
             safe_category = esc(category)
             category_name = esc(category_labels.get(category, category))
 
-            rows += f"""
-            <tr class="approved-row"
-                data-search="{safe_id.lower()}"
-                data-category="{safe_category}">
-                <td><strong>{safe_id}</strong></td>
-                <td><span class="pill">{category_name}</span></td>
-                <td><span class="pill ok">Approved</span></td>
-                <td>
+            cards += f"""
+            <div class="card approved-card"
+                 data-search="{esc(drawing_id.lower())}"
+                 data-category="{safe_category}"
+                 style="padding:18px">
+
+                <div style="display:flex;justify-content:space-between;
+                            align-items:center;gap:10px;flex-wrap:wrap">
+
+                    <span class="pill ok">✓ Approved</span>
+                    <span class="pill">{category_name}</span>
+                </div>
+
+                <h3 style="margin:18px 0 5px;overflow-wrap:anywhere">
+                    {safe_id}
+                </h3>
+
+                <p class="hint" style="margin:0 0 18px">
+                    Approved reference drawing
+                </p>
+
+                <div style="display:flex;justify-content:flex-end;
+                            border-top:1px solid var(--line);padding-top:12px">
+
                     <form action="/history/delete" method="post"
                           onsubmit="return confirm('Delete this approved drawing?')">
-                        <input type="hidden" name="drawing_id" value="{safe_id}">
-                        <button class="btn sm" type="submit">Delete</button>
-                    </form>
-                </td>
-            </tr>
-            """
 
-        if rows:
-            table = f"""
-            <div class="card scroll-x" style="padding:6px">
-                <table id="approved-table">
-                    <thead>
-                        <tr>
-                            <th>Drawing ID</th>
-                            <th>Category</th>
-                            <th>Status</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>{rows}</tbody>
-                </table>
-                <div id="no-results" class="empty" hidden>
-                    No matching drawings found.
+                        <input type="hidden" name="drawing_id"
+                               value="{safe_id}">
+
+                        <button class="btn sm" type="submit">
+                            Delete
+                        </button>
+                    </form>
                 </div>
             </div>
             """
+
+        if cards:
+            library_content = f"""
+            <div id="approved-grid"
+                 style="display:grid;
+                        grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
+                        gap:14px">
+                {cards}
+            </div>
+
+            <div id="no-results" class="card empty" hidden>
+                <h3>No matching drawings found</h3>
+                <p>Try another Drawing ID or category.</p>
+            </div>
+            """
         else:
-            table = """
+            library_content = """
             <div class="card empty">
-                <h2>No approved drawings yet</h2>
-                <p>Add reviewed and released DXF drawings to build your reference library.</p>
-                <p class="hint">History comparison requires at least 3 similar approved drawings.</p>
+                <h2>Your library is empty</h2>
+                <p>Add reviewed and released DXF drawings to create
+                   your approved reference library.</p>
+                <p class="hint">
+                    History comparison requires at least 3 similar
+                    approved drawings.
+                </p>
             </div>
             """
 
+        category_summary = "".join(
+            f"""
+            <span class="pill" style="margin:3px">
+                {esc(category_labels[k])}: {count}
+            </span>
+            """
+            for k, count in category_counts.items()
+            if count > 0
+        )
+
         body = f"""
         <h1>Approved Drawing Library</h1>
+
         <p class="lead">
             Manage trusted engineering drawings used as references
             for future drawing comparisons.
@@ -444,10 +477,12 @@ def create_app(data_dir=DATA_DIR):
                 <div class="hint">Total drawings</div>
                 <h2>{total_drawings}</h2>
             </div>
+
             <div class="card">
                 <div class="hint">Categories used</div>
                 <h2>{total_categories}</h2>
             </div>
+
             <div class="card">
                 <div class="hint">Approved references</div>
                 <h2>{total_drawings}</h2>
@@ -456,13 +491,16 @@ def create_app(data_dir=DATA_DIR):
 
         <form class="card" action="/history/add" method="post"
               enctype="multipart/form-data">
+
             <h2>Add an approved drawing</h2>
+
             <p class="hint">
                 Only upload drawings that have been reviewed and released.
             </p>
 
-            <div style="display:grid;grid-template-columns:2fr 1.2fr 1fr;gap:14px;align-items:end"
-                 class="hform">
+            <div style="display:grid;
+                        grid-template-columns:2fr 1.2fr 1fr;
+                        gap:14px;align-items:end" class="hform">
 
                 <div>
                     <label class="hint">DXF file</label>
@@ -484,21 +522,26 @@ def create_app(data_dir=DATA_DIR):
             </div>
 
             <button class="btn primary" style="margin-top:16px" type="submit">
-                Add as approved
+                + Add approved drawing
             </button>
         </form>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;
-                    flex-wrap:wrap;gap:12px;margin:24px 0 12px">
-            <div>
-                <h2 style="margin:0">Drawing Library ({total_drawings})</h2>
-                <p class="hint">Search and manage your approved references.</p>
-            </div>
+        <div style="margin:26px 0 14px">
+            <h2 style="margin-bottom:5px">
+                Drawing Library ({total_drawings})
+            </h2>
+            <p class="hint">
+                Search, filter and manage your approved references.
+            </p>
+            {category_summary}
         </div>
 
-        <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:14px">
+        <div style="display:grid;
+                    grid-template-columns:2fr 1fr;
+                    gap:12px;margin-bottom:16px">
+
             <input type="text" id="drawing-search"
-                   placeholder="Search Drawing ID..."
+                   placeholder="Search by Drawing ID..."
                    oninput="filterApproved()">
 
             <select id="category-filter" onchange="filterApproved()">
@@ -507,32 +550,50 @@ def create_app(data_dir=DATA_DIR):
             </select>
         </div>
 
-        {table}
+        <p class="hint" id="result-count">
+            Showing {total_drawings} drawings
+        </p>
+
+        {library_content}
         """
 
         script = """
         function filterApproved() {
-            const search = document.getElementById('drawing-search').value.toLowerCase();
-            const category = document.getElementById('category-filter').value;
-            const table = document.getElementById('approved-table');
-            const noResults = document.getElementById('no-results');
+            const search = document
+                .getElementById('drawing-search')
+                .value.toLowerCase().trim();
 
-            if (!table) return;
+            const category = document
+                .getElementById('category-filter').value;
+
+            const cards = document.querySelectorAll('.approved-card');
+            const noResults = document.getElementById('no-results');
+            const resultCount = document.getElementById('result-count');
 
             let visible = 0;
 
-            table.querySelectorAll('.approved-row').forEach(row => {
-                const matchesSearch = row.dataset.search.includes(search);
-                const matchesCategory = !category || row.dataset.category === category;
+            cards.forEach(card => {
+                const matchesSearch =
+                    card.dataset.search.includes(search);
+
+                const matchesCategory =
+                    !category || card.dataset.category === category;
+
                 const show = matchesSearch && matchesCategory;
 
-                row.style.display = show ? '' : 'none';
+                card.style.display = show ? '' : 'none';
 
                 if (show) visible++;
             });
 
             if (noResults) {
                 noResults.hidden = visible !== 0;
+            }
+
+            if (resultCount) {
+                resultCount.textContent =
+                    'Showing ' + visible + ' of ' + cards.length +
+                    ' drawings';
             }
         }
         """
