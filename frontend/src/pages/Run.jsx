@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import FindingCard from "../components/FindingCard.jsx";
 import Preview from "../components/Preview.jsx";
+import ScreeningPanel from "../components/ScreeningPanel.jsx";
 import SignOff from "../components/SignOff.jsx";
 import { useToast } from "../components/Toast.jsx";
 import { Pill } from "../components/ui.jsx";
@@ -58,6 +59,17 @@ export default function Run() {
     }
   }
 
+  async function confirmDrawing(engineer) {
+    try {
+      await api.confirmDrawing(run.id, engineer);
+      toast("Image confirmed. Full analysis finished.");
+      setSelected(null);
+      await load();
+    } catch (e) {
+      toast(e.message, "err");
+    }
+  }
+
   const choose = (index) => {
     setSelected(index);
     document.getElementById(`f${index}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -92,17 +104,7 @@ export default function Run() {
       </div>
 
       {run.source_type === "image" && run.validation.status !== "not_checked" && (
-        <div className={`alert ${imageBlocked ? "warn" : ""}`}
-             style={imageBlocked ? undefined : { background: "var(--ok-bg)", color: "var(--ok)" }}>
-          {isCadInspection
-            ? "CAD inspection image: dedicated manual review required; no 2D drawing checks were run."
-            : run.validation.status === "likely_drawing"
-            ? "Image confirmed as a likely engineering drawing."
-            : run.validation.status === "not_engineering"
-              ? "This image does not appear to be an engineering drawing. No drawing checks were run."
-              : "This image could not be confidently identified as an engineering drawing. No drawing checks were run."}
-          <small>{run.validation.message}</small>
-        </div>
+        <ScreeningPanel run={run} imageBlocked={imageBlocked} isCad={isCadInspection} onConfirm={confirmDrawing} />
       )}
 
       <div className="stats">
@@ -169,7 +171,7 @@ export default function Run() {
         </section>
       </div>
 
-      {info && !isCadInspection && (
+      {info && !isCadInspection && !imageBlocked && (
         <div className="card" style={{ marginTop: 18 }}>
           <h2>OCR extracted text</h2>
           {info.ocr_text.length === 0 ? <div className="hint">No text detected in image.</div> : (

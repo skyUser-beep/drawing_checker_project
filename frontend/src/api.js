@@ -32,6 +32,8 @@ export const api = {
     return request("/api/check", { method: "POST", body: form });
   },
   runs: () => request("/api/runs"),
+  confirmDrawing: (id, engineer) =>
+    request(`/api/runs/${id}/confirm-drawing`, json("POST", { engineer })),
   run: (id) => request(`/api/runs/${id}`),
   deleteRun: (id) => request(`/api/runs/${id}`, { method: "DELETE" }),
   setStatus: (id, index, status, note = "") =>
