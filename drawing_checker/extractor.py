@@ -289,6 +289,14 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
 
                 display_text, text_bbox = _extract_dimension_annotation(e)
 
+                angle = None
+
+                if dtype == "linear":
+                    try:
+                        angle = float(e.dxf.get("angle", 0.0))
+                    except (TypeError, ValueError):
+                        angle = None
+
                 data.dims.append(
                     DimInfo(
                         dtype,
@@ -302,6 +310,7 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                         display_text,
                         text_bbox,
                         space="model",
+                        angle=angle,
                     )
                 )
 

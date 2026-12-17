@@ -37,6 +37,7 @@ class Finding:
                 "suggested_verification": self.suggested_verification}
 
 
+
 @dataclass
 class DimInfo:
     """A dimension entity extracted from CAD, with its geometry measurement."""
@@ -50,7 +51,7 @@ class DimInfo:
     display_text: Optional[str] = None
     text_bbox: Optional[Tuple[float, float, float, float]] = None
     space: str = "model"
-
+    angle: Optional[float] = None
 
 @dataclass
 class CircleInfo:

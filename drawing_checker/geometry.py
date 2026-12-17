@@ -454,6 +454,123 @@ def _find_dimension_annotations_outside_boundary(data, cfg):
 
     return outside
 
+
+def _find_dimensions_without_readable_annotation(data):
+    """Find model-space DXF dimensions without readable rendered text."""
+
+    if getattr(data, "source", "") != "dxf":
+        return []
+
+    missing = []
+
+    for dim in data.dims:
+        if getattr(dim, "space", "model") != "model":
+            continue
+
+        # A rendered annotation is readable only when it contains text.
+        display_text = getattr(dim, "display_text", None)
+        text_override = getattr(dim, "text_override", None)
+
+        if (
+            isinstance(display_text, str)
+            and display_text.strip()
+        ):
+            continue
+
+        # Empty rendered text needs manual review, even if a custom
+        # override exists. Do not assume the dimension is defective.
+        missing.append(dim)
+
+    return missing
+
+def _find_dimensions_without_measurement(data):
+    """Find supported model-space DXF dimensions without valid measurements."""
+
+    if getattr(data, "source", "") != "dxf":
+        return []
+
+    supported_types = {
+        "linear",
+        "aligned",
+        "angular",
+        "diameter",
+        "radius",
+        "ordinate",
+    }
+
+    missing = []
+
+    for dim in data.dims:
+        if getattr(dim, "space", "model") != "model":
+            continue
+
+        if dim.dtype not in supported_types:
+            continue
+
+        try:
+            value = float(dim.measurement)
+        except (TypeError, ValueError, OverflowError):
+            missing.append(dim)
+            continue
+
+        if not math.isfinite(value):
+            missing.append(dim)
+
+    return missing
+
+
+
+def _find_linear_dimensions_with_measurement_mismatch(data, cfg):
+    """Find linear dimensions whose measurement differs from projected distance."""
+
+    if getattr(data, "source", "") != "dxf":
+        return []
+
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol < 0:
+        tol = 0.01
+
+    mismatches = []
+
+    for dim in data.dims:
+        if getattr(dim, "space", "model") != "model":
+            continue
+
+        if dim.dtype != "linear":
+            continue
+
+        if not dim.key_points or len(dim.key_points) < 3:
+            continue
+
+        try:
+            measurement = float(dim.measurement)
+            angle = float(dim.angle)
+            x1, y1 = map(float, dim.key_points[1][:2])
+            x2, y2 = map(float, dim.key_points[2][:2])
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
+
+        if not all(math.isfinite(v) for v in (
+            measurement, angle, x1, y1, x2, y2
+        )):
+            continue
+
+        angle_rad = math.radians(angle)
+
+        dx = x2 - x1
+        dy = y2 - y1
+
+        expected = abs(
+            dx * math.cos(angle_rad)
+            + dy * math.sin(angle_rad)
+        )
+
+        if abs(expected - measurement) > tol:
+            mismatches.append((dim, expected))
+
+    return mismatches
+
 def _find_duplicate_circles(data, cfg):
     """Find duplicate circles with matching geometry on the same layer."""
     tol = float(cfg.get("match_tolerance", 0.01))
@@ -1330,6 +1447,87 @@ def run_geometry(data, cfg, category):
             suggested_verification=(
                 "Verify whether the dimension annotation is intentionally "
                 "placed outside the drawing boundary."
+            ),
+        ))
+
+    # G022: dimension annotation missing or unreadable
+    missing_annotations = _find_dimensions_without_readable_annotation(
+        data
+    )
+
+    for dim in missing_annotations:
+        out.append(Finding(
+            "SUGGESTION",
+            "G022",
+            "Dimension annotation missing or unreadable",
+            (
+                "The dimension entity does not have readable rendered "
+                "annotation text. This may be caused by an unsupported "
+                "dimension style or rendering issue. Please verify it "
+                "manually."
+            ),
+            location=dim.pos,
+            evidence=(
+                f"dtype={dim.dtype}, "
+                f"measurement={dim.measurement}, "
+                f"text_override={dim.text_override!r}, "
+                f"display_text={dim.display_text!r}"
+            ),
+            suggested_verification=(
+                "Open the dimension in a CAD application and verify "
+                "that its displayed annotation is visible and correct."
+            ),
+        ))
+    
+    # G023: dimension measurement missing or invalid
+    missing_measurements = _find_dimensions_without_measurement(data)
+
+    for dim in missing_measurements:
+        out.append(Finding(
+            "SUGGESTION",
+            "G023",
+            "Dimension measurement unavailable",
+            (
+                "The dimension entity does not have a valid geometric "
+                "measurement. This may be caused by incomplete geometry "
+                "or an unsupported CAD dimension definition. "
+                "Please verify it manually."
+            ),
+            location=dim.pos,
+            evidence=(
+                f"dtype={dim.dtype}, "
+                f"measurement={dim.measurement!r}, "
+                f"text_override={dim.text_override!r}"
+            ),
+            suggested_verification=(
+                "Open the dimension in a CAD application and verify "
+                "its geometric measurement."
+            ),
+        ))
+
+    
+    # G024: linear dimension measurement differs from projected feature distance
+    mismatched_dimensions = (
+        _find_linear_dimensions_with_measurement_mismatch(data, cfg)
+    )
+
+    for dim, expected in mismatched_dimensions:
+        out.append(Finding(
+            "WARNING",
+            "G024",
+            "Linear dimension measurement mismatch",
+            (
+                f"The dimension measurement is {dim.measurement:g}, "
+                f"but the projected feature distance is {expected:g}."
+            ),
+            location=dim.pos,
+            evidence=(
+                f"measurement={dim.measurement:g}, "
+                f"projected_feature_distance={expected:g}"
+            ),
+            suggested_verification=(
+                "Verify the dimension definition and feature points "
+                "in a CAD application."
             ),
         ))
 
