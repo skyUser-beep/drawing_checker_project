@@ -1,0 +1,115 @@
+{
+  "file": "samples\\good.dxf",
+  "category": "bracket",
+  "units": "mm",
+  "title_block": {
+    "drawing_no": "BRK-NEW",
+    "revision": "02",
+    "scale": "1:1",
+    "units": "mm",
+    "material": "Mild Steel"
+  },
+  "dimensions": [],
+  "dimension_associations": [],
+  "image_geometry": {},
+  "symbol_predictions": [],
+  "text_regions": [
+    {
+      "text": "DRG NO: BRK-NEW",
+      "location": [
+        0.0,
+        -50.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "REV: 02",
+      "location": [
+        0.0,
+        -56.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "SCALE: 1:1",
+      "location": [
+        0.0,
+        -62.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "UNITS: mm",
+      "location": [
+        0.0,
+        -68.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "MATERIAL: Mild Steel",
+      "location": [
+        0.0,
+        -74.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "GENERAL TOLERANCE ISO 2768-m",
+      "location": [
+        0.0,
+        -85.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "SURFACE FINISH Ra 3.2",
+      "location": [
+        0.0,
+        -91.0
+      ],
+      "confidence": null,
+      "bbox": null
+    }
+  ],
+  "findings": [
+    {
+      "severity": "WARNING",
+      "code": "G004",
+      "title": "Hole too close to edge",
+      "message": "Hole Ø12 has an edge distance of 9.0; recommended >= 18.0 (1.5 x Ø).",
+      "location": [
+        15.0,
+        30.0
+      ],
+      "evidence": null,
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "suggested_verification": null
+    },
+    {
+      "severity": "WARNING",
+      "code": "G004",
+      "title": "Hole too close to edge",
+      "message": "Hole Ø12 has an edge distance of 9.0; recommended >= 18.0 (1.5 x Ø).",
+      "location": [
+        85.0,
+        30.0
+      ],
+      "evidence": null,
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "suggested_verification": null
+    }
+  ]
+}

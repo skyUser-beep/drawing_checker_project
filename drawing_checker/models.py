@@ -41,12 +41,15 @@ class Finding:
 class DimInfo:
     """A dimension entity extracted from CAD, with its geometry measurement."""
 
-    dtype: str               # linear, aligned, angular, diameter, radius, ordinate
+    dtype: str
     measurement: Optional[float]
     text_override: Optional[str]
     pos: Optional[Point]
     key_points: Tuple = ()
     has_tolerance: bool = False
+    display_text: Optional[str] = None
+    text_bbox: Optional[Tuple[float, float, float, float]] = None
+    space: str = "model"
 
 
 @dataclass
@@ -55,12 +58,42 @@ class CircleInfo:
 
     center: Point
     radius: float
+    layer: str = ""
 
     @property
     def diameter(self) -> float:
         """Return the circle diameter in the source drawing's units."""
         return round(self.radius * 2, 4)
 
+@dataclass
+class PointInfo:
+    """A CAD point entity extracted from a drawing."""
+
+    location: Point
+    layer: str = ""
+
+@dataclass
+class LineInfo:
+    start: Point
+    end: Point
+    layer: str = ""
+
+
+@dataclass
+class ArcInfo:
+    center: Point
+    radius: float
+    start_angle: float
+    end_angle: float
+    layer: str = ""
+
+
+@dataclass
+class PolylineInfo:
+    vertices: List[Point]
+    closed: bool
+    bulges: List[float] = field(default_factory=list)
+    layer: str = ""
 
 @dataclass
 class TextInfo:
@@ -71,7 +104,8 @@ class TextInfo:
     tag: Optional[str] = None
     confidence: Optional[float] = None
     bbox: Optional[Tuple[float, float, float, float]] = None
-
+    layer: str = ""
+    space: str = "model"
 
 @dataclass(frozen=True)
 class DimensionPrediction:
@@ -111,6 +145,10 @@ class DrawingData:
     layers: List[str] = field(default_factory=list)
     dims: List[DimInfo] = field(default_factory=list)
     circles: List[CircleInfo] = field(default_factory=list)
+    points: List[PointInfo] = field(default_factory=list)
+    lines: List[LineInfo] = field(default_factory=list)
+    arcs: List[ArcInfo] = field(default_factory=list)
+    polylines: List[PolylineInfo] = field(default_factory=list)
     texts: List[TextInfo] = field(default_factory=list)
     fcf_count: int = 0                  # GD&T feature control frames (TOLERANCE entities)
     title_block: Dict[str, str] = field(default_factory=dict)
