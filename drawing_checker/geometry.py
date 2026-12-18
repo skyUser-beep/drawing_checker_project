@@ -238,6 +238,337 @@ def _find_duplicate_polylines(data, cfg):
 
     return duplicates
 
+def _find_self_intersecting_polylines(data, cfg):
+    """Find straight polylines that intersect themselves."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol < 0:
+        tol = 0.01
+
+    def orientation(a, b, c):
+        dx = b[0] - a[0]
+        dy = b[1] - a[1]
+        length = math.hypot(dx, dy)
+
+        if length <= tol:
+            return None
+
+        cross = (
+            dx * (c[1] - a[1])
+            - dy * (c[0] - a[0])
+        )
+
+        # Signed perpendicular distance from line AB.
+        return cross / length
+
+    def on_segment(a, b, p):
+        return (
+            min(a[0], b[0]) - tol <= p[0] <= max(a[0], b[0]) + tol
+            and
+            min(a[1], b[1]) - tol <= p[1] <= max(a[1], b[1]) + tol
+        )
+
+    def segments_intersect(a, b, c, d):
+        o1 = orientation(a, b, c)
+        o2 = orientation(a, b, d)
+        o3 = orientation(c, d, a)
+        o4 = orientation(c, d, b)
+
+        if None in (o1, o2, o3, o4):
+            return False
+
+        if (
+            ((o1 > tol and o2 < -tol) or
+             (o1 < -tol and o2 > tol))
+            and
+            ((o3 > tol and o4 < -tol) or
+             (o3 < -tol and o4 > tol))
+        ):
+            return True
+
+        if abs(o1) <= tol and on_segment(a, b, c):
+            return True
+
+        if abs(o2) <= tol and on_segment(a, b, d):
+            return True
+
+        if abs(o3) <= tol and on_segment(c, d, a):
+            return True
+
+        if abs(o4) <= tol and on_segment(c, d, b):
+            return True
+
+        return False
+
+    results = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 4:
+            continue
+
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        segments = [
+            (vertices[i], vertices[i + 1])
+            for i in range(count - 1)
+        ]
+
+        if polyline.closed:
+            segments.append((vertices[-1], vertices[0]))
+
+        total = len(segments)
+        found = False
+
+        for i in range(total):
+            for j in range(i + 1, total):
+                # Adjacent segments naturally share endpoints.
+                if j == i + 1:
+                    continue
+
+                # First and last segments of a closed polyline are adjacent.
+                if polyline.closed and i == 0 and j == total - 1:
+                    continue
+
+                if segments_intersect(
+                    *segments[i],
+                    *segments[j],
+                ):
+                    results.append((polyline, i, j))
+                    found = True
+                    break
+
+            if found:
+                break
+
+    return results
+
+
+def _find_short_polyline_segments(data, cfg):
+    """Find zero-length or unusually short straight polyline segments."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol <= 0:
+        tol = 0.01
+
+    short_segments = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 2:
+            continue
+
+        segment_count = count if polyline.closed else count - 1
+
+        for i in range(segment_count):
+            j = (i + 1) % count
+
+            # Skip curved segments; their endpoint distance is a chord.
+            bulges = polyline.bulges
+            bulge = bulges[i] if i < len(bulges) else 0.0
+
+            if abs(bulge) > 1e-9:
+                continue
+
+            start = vertices[i]
+            end = vertices[j]
+
+            length = math.hypot(
+                end[0] - start[0],
+                end[1] - start[1],
+            )
+
+            if 0 < length <= tol:
+                short_segments.append((polyline, i, length))
+
+    return short_segments
+
+
+def _find_duplicate_polyline_vertices(data):
+    """Find exactly repeated consecutive vertices in polylines."""
+    duplicates = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 2:
+            continue
+
+        segment_count = count if polyline.closed else count - 1
+
+        for i in range(segment_count):
+            j = (i + 1) % count
+
+            start = vertices[i]
+            end = vertices[j]
+
+            if start[0] == end[0] and start[1] == end[1]:
+                duplicates.append((polyline, i, j))
+
+    return duplicates   
+
+def _find_invalid_closed_polylines(data):
+    """Find closed polylines with fewer than three distinct vertices."""
+    invalid = []
+
+    for polyline in data.polylines:
+        if not polyline.closed:
+            continue
+
+        distinct_vertices = {
+            (vertex[0], vertex[1])
+            for vertex in polyline.vertices
+        }
+
+        if len(distinct_vertices) < 3:
+            invalid.append((polyline, len(distinct_vertices)))
+
+    return invalid
+
+def _find_nonconsecutive_duplicate_vertices(data):
+    """Find repeated non-consecutive vertices in polylines."""
+    duplicates = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 3:
+            continue
+
+        for i in range(count):
+            for j in range(i + 1, count):
+                # Skip consecutive vertices.
+                if j == i + 1:
+                    continue
+
+                # Skip the normal closing connection.
+                if polyline.closed and i == 0 and j == count - 1:
+                    continue
+
+                first = vertices[i]
+                second = vertices[j]
+
+                if first[0] == second[0] and first[1] == second[1]:
+                    duplicates.append((polyline, i, j))
+
+    return duplicates
+
+def _find_zero_area_closed_polylines(data, cfg):
+    """Find closed straight-segment polylines with near-zero enclosed area."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol <= 0:
+        tol = 0.01
+
+    area_tolerance = tol * tol
+    invalid = []
+
+    for polyline in data.polylines:
+        if not polyline.closed:
+            continue
+
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 3:
+            continue
+
+        # Skip curved polylines; straight vertex area is not accurate for them.
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        area_sum = 0.0
+
+        for i in range(count):
+            j = (i + 1) % count
+
+            x1, y1 = vertices[i]
+            x2, y2 = vertices[j]
+
+            area_sum += (x1 * y2) - (x2 * y1)
+
+        area = abs(area_sum) / 2.0
+
+        if area <= area_tolerance:
+            invalid.append((polyline, area))
+
+    return invalid
+
+def _find_near_duplicate_polyline_vertices(data, cfg):
+    """Find near-duplicate non-consecutive vertices in straight polylines."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol <= 0:
+        tol = 0.01
+
+    near_duplicates = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 3:
+            continue
+
+        # Skip curved polylines.
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        for i in range(count):
+            for j in range(i + 1, count):
+                if j == i + 1:
+                    continue
+
+                if polyline.closed and i == 0 and j == count - 1:
+                    continue
+
+                first = vertices[i]
+                second = vertices[j]
+
+                distance = math.hypot(
+                    second[0] - first[0],
+                    second[1] - first[1],
+                )
+
+                if 0 < distance <= tol:
+                    near_duplicates.append(
+                        (polyline, i, j, distance)
+                    )
+
+    return near_duplicates
+
+def _find_nonfinite_polyline_coordinates(data):
+    """Find polylines containing non-finite vertex coordinates or bulges."""
+    invalid = []
+
+    for polyline in data.polylines:
+        for index, vertex in enumerate(polyline.vertices):
+            if not all(math.isfinite(value) for value in vertex):
+                invalid.append((
+                    polyline,
+                    "vertex",
+                    index,
+                    vertex,
+                ))
+
+        for index, bulge in enumerate(polyline.bulges):
+            if not math.isfinite(bulge):
+                invalid.append((
+                    polyline,
+                    "bulge",
+                    index,
+                    bulge,
+                ))
+
+    return invalid
+
 def _find_duplicate_points(data, cfg):
     """Find duplicate POINT entities at matching coordinates on the same layer."""
     tol = float(cfg.get("match_tolerance", 0.01))
@@ -1305,6 +1636,237 @@ def run_geometry(data, cfg, category):
             ),
         ))
 
+    # G026: self-intersecting polyline geometry
+    self_intersections = _find_self_intersecting_polylines(data, cfg)
+
+    for polyline, first_index, second_index in self_intersections:
+        out.append(Finding(
+            "WARNING",
+            "G026",
+            "Self-intersecting polyline",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                "intersects itself. Please verify whether "
+                "the profile geometry is intentional."
+            ),
+            location=polyline.vertices[first_index],
+            evidence=(
+                f"first_segment={first_index}, "
+                f"second_segment={second_index}, "
+                f"vertices={polyline.vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the polyline in a CAD application "
+                "and verify whether the self-intersection is intentional."
+            ),
+        ))
+
+    
+    # G027: zero-length or unusually short polyline segments
+    short_polyline_segments = _find_short_polyline_segments(data, cfg)
+
+    for polyline, segment_index, length in short_polyline_segments:
+        out.append(Finding(
+            "WARNING",
+            "G027",
+            "Short or zero-length polyline segment",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                f"contains a very short segment of length {length:g}. "
+                "Please verify whether this geometry is intentional."
+            ),
+            location=polyline.vertices[segment_index],
+            evidence=(
+                f"segment_index={segment_index}, "
+                f"length={length}, "
+                f"vertices={polyline.vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the polyline vertices in a CAD application "
+                "and verify whether the short segment is intentional."
+            ),
+        ))
+
+    # G028: duplicate consecutive polyline vertices
+    duplicate_vertices = _find_duplicate_polyline_vertices(data)
+
+    for polyline, first_index, second_index in duplicate_vertices:
+        out.append(Finding(
+            "WARNING",
+            "G028",
+            "Duplicate consecutive polyline vertices",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                "contains two consecutive vertices with identical coordinates. "
+                "Please verify whether this geometry is intentional."
+            ),
+            location=polyline.vertices[first_index],
+            evidence=(
+                f"first_vertex={first_index}, "
+                f"second_vertex={second_index}, "
+                f"coordinate={polyline.vertices[first_index]}, "
+                f"vertices={polyline.vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the consecutive polyline vertices in a CAD application "
+                "and verify whether the duplicate coordinate is intentional."
+            ),
+        ))
+
+    # G029: closed polyline with insufficient distinct vertices
+    invalid_closed_polylines = _find_invalid_closed_polylines(data)
+
+    for polyline, distinct_count in invalid_closed_polylines:
+        out.append(Finding(
+            "WARNING",
+            "G029",
+            "Closed polyline has insufficient vertices",
+            (
+                f"A closed polyline on layer '{polyline.layer}' "
+                f"has only {distinct_count} distinct vertices. "
+                "At least three distinct vertices are required "
+                "to define a closed boundary."
+            ),
+            location=(
+                polyline.vertices[0]
+                if polyline.vertices
+                else None
+            ),
+            evidence=(
+                f"distinct_vertices={distinct_count}, "
+                f"vertices={polyline.vertices}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the closed polyline in a CAD application "
+                "and verify whether its boundary geometry is valid."
+            ),
+        ))
+
+    # G030: non-consecutive repeated polyline vertices
+    repeated_vertices = _find_nonconsecutive_duplicate_vertices(data)
+
+    for polyline, first_index, second_index in repeated_vertices:
+        out.append(Finding(
+            "WARNING",
+            "G030",
+            "Non-consecutive repeated polyline vertices",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                "contains repeated non-consecutive vertices. "
+                "This may indicate self-touching or unintended geometry."
+            ),
+            location=polyline.vertices[first_index],
+            evidence=(
+                f"first_vertex={first_index}, "
+                f"second_vertex={second_index}, "
+                f"coordinate={polyline.vertices[first_index]}, "
+                f"vertices={polyline.vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the polyline in a CAD application "
+                "and verify whether the repeated vertices are intentional."
+            ),
+        ))
+
+    # G033: near-duplicate non-consecutive polyline vertices
+    near_duplicate_vertices = _find_near_duplicate_polyline_vertices(data, cfg)
+
+    for polyline, first_index, second_index, distance in near_duplicate_vertices:
+        out.append(Finding(
+            "SUGGESTION",
+            "G033",
+            "Near-duplicate non-consecutive polyline vertices",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                f"contains two non-consecutive vertices only "
+                f"{distance:g} units apart. "
+                "This may indicate unintended geometry."
+            ),
+            location=polyline.vertices[first_index],
+            evidence=(
+                f"first_vertex={first_index}, "
+                f"second_vertex={second_index}, "
+                f"distance={distance}, "
+                f"tolerance={cfg.get('match_tolerance', 0.01)}, "
+                f"vertices={polyline.vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect both vertices in a CAD application "
+                "and verify whether their proximity is intentional."
+            ),
+        ))
+    # G031: closed polyline with zero or near-zero area
+    zero_area_polylines = _find_zero_area_closed_polylines(data, cfg)
+
+    for polyline, area in zero_area_polylines:
+        out.append(Finding(
+            "WARNING",
+            "G031",
+            "Closed polyline has zero or near-zero area",
+            (
+                f"A closed polyline on layer '{polyline.layer}' "
+                f"has an enclosed area of {area:g}. "
+                "Please verify whether this boundary geometry is valid."
+            ),
+            location=(
+                polyline.vertices[0]
+                if polyline.vertices
+                else None
+            ),
+            evidence=(
+                f"area={area}, "
+                f"vertices={polyline.vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the closed polyline in a CAD application "
+                "and verify whether its enclosed area is intentional."
+            ),
+        ))
+
+    # G032: non-finite polyline coordinates or bulges
+    invalid_polyline_values = _find_nonfinite_polyline_coordinates(data)
+
+    for polyline, value_type, index, value in invalid_polyline_values:
+        out.append(Finding(
+            "WARNING",
+            "G032",
+            "Polyline contains non-finite values",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                f"contains a non-finite {value_type} value "
+                f"at index {index}. "
+                "Please verify whether this geometry is valid."
+            ),
+            location=(
+                value
+                if value_type == "vertex"
+                else None
+            ),
+            evidence=(
+                f"value_type={value_type}, "
+                f"index={index}, "
+                f"value={value}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the polyline coordinates and bulge values "
+                "in a CAD application and verify whether they are valid."
+            ),
+        ))
+
     # G013: duplicate circle geometry
     duplicate_circles = _find_duplicate_circles(data, cfg)
 
@@ -1651,3 +2213,45 @@ def run_geometry(data, cfg, category):
                 ))
 
     return out
+def _find_near_duplicate_polyline_vertices(data, cfg):
+    """Find near-duplicate non-consecutive vertices in straight polylines."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol <= 0:
+        tol = 0.01
+
+    near_duplicates = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 3:
+            continue
+
+        # Skip curved polylines.
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        for i in range(count):
+            for j in range(i + 1, count):
+                if j == i + 1:
+                    continue
+
+                if polyline.closed and i == 0 and j == count - 1:
+                    continue
+
+                first = vertices[i]
+                second = vertices[j]
+
+                distance = math.hypot(
+                    second[0] - first[0],
+                    second[1] - first[1],
+                )
+
+                if 0 < distance <= tol:
+                    near_duplicates.append(
+                        (polyline, i, j, distance)
+                    )
+
+    return near_duplicates

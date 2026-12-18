@@ -119,6 +119,31 @@ def verify(
     findings = run_rules(data, cfg, category)
     if data.source == "dxf":
         findings += run_geometry(data, cfg, category)
+
+    # G025: dimension entities skipped during extraction
+    if data.source == "dxf":
+        skipped_dimensions = [
+            note for note in data.notes
+            if note.startswith("Skipped DIMENSION:")
+        ]
+
+        if skipped_dimensions:
+            findings.append(Finding(
+                "WARNING",
+                "G025",
+                "Dimension entities skipped during extraction",
+                (
+                    f"{len(skipped_dimensions)} DIMENSION entity/entities "
+                    "could not be extracted because of invalid or unsupported "
+                    "data. Manual verification is required."
+                ),
+                evidence="\n".join(skipped_dimensions),
+                suggested_verification=(
+                    "Open the original DXF in a CAD application and inspect "
+                    "the skipped dimension entities."
+                ),
+            ))
+
     for n in data.notes:
         if n.startswith(("PDF input", "Image input", "Scanned", "OCR")):
             findings.append(Finding("WARNING" if n.startswith("Scanned") else "SUGGESTION",
