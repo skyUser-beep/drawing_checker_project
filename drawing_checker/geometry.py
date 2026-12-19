@@ -850,6 +850,76 @@ def _find_nearly_collinear_polyline_segments(data):
 
     return findings
 
+def _find_unusually_long_polyline_segments(data):
+    """Find unusually long segments relative to other segments in a polyline."""
+    ratio_threshold = 20.0
+    findings = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 4:
+            continue
+
+        # Skip curved polylines.
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        # Skip non-finite coordinates.
+        if any(
+            not math.isfinite(value)
+            for vertex in vertices
+            for value in vertex
+        ):
+            continue
+
+        segment_count = count if polyline.closed else count - 1
+        lengths = []
+
+        for i in range(segment_count):
+            j = (i + 1) % count
+            start = vertices[i]
+            end = vertices[j]
+
+            length = math.hypot(
+                end[0] - start[0],
+                end[1] - start[1],
+            )
+
+            if length > 0 and math.isfinite(length):
+                lengths.append((i, length))
+
+        if len(lengths) < 3:
+            continue
+
+        sorted_lengths = sorted(length for _, length in lengths)
+        middle = len(sorted_lengths) // 2
+
+        if len(sorted_lengths) % 2:
+            typical_length = sorted_lengths[middle]
+        else:
+            typical_length = (
+                sorted_lengths[middle - 1] + sorted_lengths[middle]
+            ) / 2
+
+        if typical_length <= 0 or not math.isfinite(typical_length):
+            continue
+
+        for segment_index, length in lengths:
+            ratio = length / typical_length
+
+            if ratio >= ratio_threshold:
+                findings.append((
+                    polyline,
+                    segment_index,
+                    length,
+                    typical_length,
+                    ratio,
+                ))
+
+    return findings
+
 def _find_nonfinite_polyline_coordinates(data):
     """Find polylines containing non-finite vertex coordinates or bulges."""
     invalid = []
@@ -2297,7 +2367,7 @@ def run_geometry(data, cfg, category):
             ),
         ))
 
-        # G039: polyline with unusually high vertex count
+    # G039: polyline with unusually high vertex count
     high_vertex_count_polylines = _find_high_vertex_count_polylines(
         data, cfg
     )
@@ -2327,6 +2397,43 @@ def run_geometry(data, cfg, category):
             suggested_verification=(
                 "Inspect the polyline in a CAD application and verify "
                 "whether its vertex count and geometric complexity are intentional."
+            ),
+        ))
+    
+    # G040: unusually long polyline segments
+    long_segments = _find_unusually_long_polyline_segments(data)
+
+    for polyline, segment_index, length, typical_length, ratio in long_segments:
+        start = polyline.vertices[segment_index]
+        next_index = (
+            (segment_index + 1) % len(polyline.vertices)
+        )
+        end = polyline.vertices[next_index]
+
+        out.append(Finding(
+            "SUGGESTION",
+            "G040",
+            "Polyline contains an unusually long segment",
+            (
+                f"A segment on layer '{polyline.layer}' "
+                f"has length {length:.6f}, which is "
+                f"{ratio:.2f} times the typical segment length. "
+                "Please verify whether this geometry is intentional."
+            ),
+            location=start,
+            evidence=(
+                f"segment_index={segment_index}, "
+                f"start={start}, "
+                f"end={end}, "
+                f"segment_length={length}, "
+                f"typical_length={typical_length}, "
+                f"length_ratio={ratio}, "
+                f"ratio_threshold=20.0, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the highlighted segment in a CAD application "
+                "and verify whether its length is intentional."
             ),
         ))
 
