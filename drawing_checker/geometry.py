@@ -501,6 +501,208 @@ def _find_zero_area_closed_polylines(data, cfg):
 
     return invalid
 
+def _find_small_area_ratio_polylines(data, cfg):
+    """Find closed straight polylines with an unusually small area ratio."""
+    ratio_threshold = 0.001
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol <= 0:
+        tol = 0.01
+
+    area_tolerance = tol * tol
+    findings = []
+
+    for polyline in data.polylines:
+        if not polyline.closed:
+            continue
+
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 3:
+            continue
+
+        # Skip curved polylines.
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        # Skip non-finite coordinates.
+        if any(
+            not math.isfinite(value)
+            for vertex in vertices
+            for value in vertex
+        ):
+            continue
+
+        xs = [vertex[0] for vertex in vertices]
+        ys = [vertex[1] for vertex in vertices]
+
+        width = max(xs) - min(xs)
+        height = max(ys) - min(ys)
+
+        if width <= 0 or height <= 0:
+            continue
+
+        bbox_area = width * height
+
+        if not math.isfinite(bbox_area) or bbox_area <= 0:
+            continue
+
+        area_sum = 0.0
+
+        for i in range(count):
+            j = (i + 1) % count
+            x1, y1 = vertices[i]
+            x2, y2 = vertices[j]
+            area_sum += (x1 * y2) - (x2 * y1)
+
+        area = abs(area_sum) / 2.0
+
+        # G031 handles zero or near-zero area.
+        if not math.isfinite(area) or area <= area_tolerance:
+            continue
+
+        ratio = area / bbox_area
+
+        if ratio <= ratio_threshold:
+            findings.append((
+                polyline,
+                area,
+                bbox_area,
+                ratio,
+            ))
+
+    return findings
+
+
+def _find_excessive_length_open_polylines(data):
+    """Find open polylines with excessive path length vs bbox diagonal."""
+    ratio_threshold = 10.0
+    findings = []
+
+    for polyline in data.polylines:
+        if polyline.closed:
+            continue
+
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 3:
+            continue
+
+        # Skip curved polylines.
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        # Skip non-finite coordinates.
+        if any(
+            not math.isfinite(value)
+            for vertex in vertices
+            for value in vertex
+        ):
+            continue
+
+        xs = [vertex[0] for vertex in vertices]
+        ys = [vertex[1] for vertex in vertices]
+
+        width = max(xs) - min(xs)
+        height = max(ys) - min(ys)
+
+        diagonal = math.hypot(width, height)
+
+        if not math.isfinite(diagonal) or diagonal <= 0:
+            continue
+
+        total_length = 0.0
+
+        for i in range(count - 1):
+            x1, y1 = vertices[i]
+            x2, y2 = vertices[i + 1]
+
+            total_length += math.hypot(
+                x2 - x1,
+                y2 - y1,
+            )
+
+        if not math.isfinite(total_length):
+            continue
+
+        ratio = total_length / diagonal
+
+        if ratio >= ratio_threshold:
+            findings.append((
+                polyline,
+                total_length,
+                diagonal,
+                ratio,
+            ))
+
+    return findings
+
+def _find_open_polylines_with_closed_endpoints(data, cfg):
+    """Find open polylines whose endpoints are nearly coincident."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol <= 0:
+        tol = 0.01
+
+    findings = []
+
+    for polyline in data.polylines:
+        if polyline.closed:
+            continue
+
+        vertices = polyline.vertices
+
+        if len(vertices) < 3:
+            continue
+
+        if any(
+            not math.isfinite(value)
+            for vertex in vertices
+            for value in vertex
+        ):
+            continue
+
+        start = vertices[0]
+        end = vertices[-1]
+
+        distance = math.hypot(
+            end[0] - start[0],
+            end[1] - start[1],
+        )
+
+        if distance <= tol:
+            findings.append((
+                polyline,
+                distance,
+                start,
+                end,
+            ))
+
+    return findings
+
+def _find_high_vertex_count_polylines(data, cfg):
+    """Find polylines exceeding the configured vertex-count limit."""
+    max_vertices = int(cfg.get("max_polyline_vertices", 100))
+
+    if max_vertices < 3:
+        max_vertices = 100
+
+    findings = []
+
+    for polyline in data.polylines:
+        vertex_count = len(polyline.vertices)
+
+        if vertex_count > max_vertices:
+            findings.append((
+                polyline,
+                vertex_count,
+                max_vertices,
+            ))
+
+    return findings
+
 def _find_near_duplicate_polyline_vertices(data, cfg):
     """Find near-duplicate non-consecutive vertices in straight polylines."""
     tol = float(cfg.get("match_tolerance", 0.01))
@@ -543,6 +745,110 @@ def _find_near_duplicate_polyline_vertices(data, cfg):
                     )
 
     return near_duplicates
+
+def _find_inconsistent_polyline_segment_lengths(data, cfg):
+    """Find polylines with unusually inconsistent straight segment lengths."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol <= 0:
+        tol = 0.01
+
+    ratio_tolerance = 100.0
+    findings = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 4:
+            continue
+
+        # Skip curved polylines.
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        segment_count = count if polyline.closed else count - 1
+        lengths = []
+
+        for i in range(segment_count):
+            j = (i + 1) % count
+
+            start = vertices[i]
+            end = vertices[j]
+
+            length = math.hypot(
+                end[0] - start[0],
+                end[1] - start[1],
+            )
+
+            if length > tol:
+                lengths.append(length)
+
+        if len(lengths) < 3:
+            continue
+
+        shortest = min(lengths)
+        longest = max(lengths)
+
+        ratio = longest / shortest
+
+        if ratio >= ratio_tolerance:
+            findings.append(
+                (polyline, shortest, longest, ratio)
+            )
+
+    return findings
+
+def _find_nearly_collinear_polyline_segments(data):
+    """Find consecutive straight polyline segments with very small turning angles."""
+    angle_tolerance = 1.0
+    findings = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 3:
+            continue
+
+        # Skip curved polylines.
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        segment_count = count if polyline.closed else count - 1
+
+        start_index = 0 if polyline.closed else 1
+        end_index = count if polyline.closed else count - 1
+
+        for i in range(start_index, end_index):
+            previous_index = (i - 1) % count
+            current_index = i
+            next_index = (i + 1) % count
+
+            p1 = vertices[previous_index]
+            p2 = vertices[current_index]
+            p3 = vertices[next_index]
+
+            v1 = (p2[0] - p1[0], p2[1] - p1[1])
+            v2 = (p3[0] - p2[0], p3[1] - p2[1])
+
+            length1 = math.hypot(*v1)
+            length2 = math.hypot(*v2)
+
+            if length1 <= 1e-12 or length2 <= 1e-12:
+                continue
+
+            dot = v1[0] * v2[0] + v1[1] * v2[1]
+            cross = v1[0] * v2[1] - v1[1] * v2[0]
+
+            angle = math.degrees(math.atan2(abs(cross), dot))
+
+            if 0.0001 < angle <= angle_tolerance:
+                findings.append(
+                    (polyline, current_index, angle)
+                )
+
+    return findings
 
 def _find_nonfinite_polyline_coordinates(data):
     """Find polylines containing non-finite vertex coordinates or bulges."""
@@ -1691,6 +1997,39 @@ def run_geometry(data, cfg, category):
             ),
         ))
 
+    # G035: inconsistent polyline segment lengths
+    inconsistent_polylines = _find_inconsistent_polyline_segment_lengths(data, cfg)
+
+    for polyline, shortest, longest, ratio in inconsistent_polylines:
+        out.append(Finding(
+            "SUGGESTION",
+            "G035",
+            "Inconsistent polyline segment lengths",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                f"has a segment length ratio of {ratio:.2f}. "
+                "This may indicate an unusually short segment "
+                "relative to the other segments."
+            ),
+            location=(
+                polyline.vertices[0]
+                if polyline.vertices
+                else None
+            ),
+            evidence=(
+                f"shortest_segment={shortest}, "
+                f"longest_segment={longest}, "
+                f"length_ratio={ratio}, "
+                f"ratio_threshold=100.0, "
+                f"vertices={polyline.vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the polyline segment lengths in a CAD application "
+                "and verify whether the length difference is intentional."
+            ),
+        ))
     # G028: duplicate consecutive polyline vertices
     duplicate_vertices = _find_duplicate_polyline_vertices(data)
 
@@ -1806,6 +2145,35 @@ def run_geometry(data, cfg, category):
                 "and verify whether their proximity is intentional."
             ),
         ))
+    # G034: nearly collinear consecutive polyline segments
+    nearly_collinear_segments = _find_nearly_collinear_polyline_segments(data)
+
+    for polyline, vertex_index, angle in nearly_collinear_segments:
+        out.append(Finding(
+            "SUGGESTION",
+            "G034",
+            "Nearly collinear polyline segments",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                f"has consecutive segments with a turning angle "
+                f"of {angle:.4f} degrees at vertex {vertex_index}. "
+                "Please verify whether this geometry is intentional."
+            ),
+            location=polyline.vertices[vertex_index],
+            evidence=(
+                f"vertex_index={vertex_index}, "
+                f"turning_angle={angle}, "
+                f"angle_tolerance=1.0 degrees, "
+                f"vertices={polyline.vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the consecutive segments in a CAD application "
+                "and verify whether their near-straight alignment is intentional."
+            ),
+        ))
+
     # G031: closed polyline with zero or near-zero area
     zero_area_polylines = _find_zero_area_closed_polylines(data, cfg)
 
@@ -1833,6 +2201,132 @@ def run_geometry(data, cfg, category):
             suggested_verification=(
                 "Inspect the closed polyline in a CAD application "
                 "and verify whether its enclosed area is intentional."
+            ),
+        ))
+    
+    # G036: closed polyline with unusually small area ratio
+    small_area_polylines = _find_small_area_ratio_polylines(data, cfg)
+
+    for polyline, area, bbox_area, ratio in small_area_polylines:
+        out.append(Finding(
+            "SUGGESTION",
+            "G036",
+            "Closed polyline has unusually small area ratio",
+            (
+                f"A closed polyline on layer '{polyline.layer}' "
+                f"has an area-to-bounding-box ratio of {ratio:.6f}. "
+                "This may indicate an unusually thin or irregular boundary."
+            ),
+            location=(
+                polyline.vertices[0]
+                if polyline.vertices
+                else None
+            ),
+            evidence=(
+                f"enclosed_area={area}, "
+                f"bounding_box_area={bbox_area}, "
+                f"area_ratio={ratio}, "
+                f"ratio_threshold=0.001, "
+                f"vertices={polyline.vertices}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the closed polyline in a CAD application "
+                "and verify whether its shape and proportions are intentional."
+            ),
+        ))
+
+    # G037: open polyline with excessive path length
+    excessive_length_polylines = _find_excessive_length_open_polylines(data)
+
+    for polyline, total_length, diagonal, ratio in excessive_length_polylines:
+        out.append(Finding(
+            "SUGGESTION",
+            "G037",
+            "Open polyline has excessive path length",
+            (
+                f"An open polyline on layer '{polyline.layer}' "
+                f"has a path-length ratio of {ratio:.2f}. "
+                "This may indicate excessive winding or irregular geometry."
+            ),
+            location=(
+                polyline.vertices[0]
+                if polyline.vertices
+                else None
+            ),
+            evidence=(
+                f"total_length={total_length}, "
+                f"bounding_box_diagonal={diagonal}, "
+                f"path_length_ratio={ratio}, "
+                f"ratio_threshold=10.0, "
+                f"vertices={polyline.vertices}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the open polyline in a CAD application "
+                "and verify whether its path and winding are intentional."
+            ),
+        ))
+
+    # G038: open polyline with nearly coincident endpoints
+    closed_endpoint_polylines = _find_open_polylines_with_closed_endpoints(
+        data, cfg
+    )
+
+    for polyline, distance, start, end in closed_endpoint_polylines:
+        out.append(Finding(
+            "SUGGESTION",
+            "G038",
+            "Open polyline has nearly coincident endpoints",
+            (
+                f"An open polyline on layer '{polyline.layer}' "
+                f"has endpoints separated by only {distance:.6f}. "
+                "It may have been intended to be closed."
+            ),
+            location=start,
+            evidence=(
+                f"start={start}, "
+                f"end={end}, "
+                f"endpoint_distance={distance}, "
+                f"tolerance={cfg.get('match_tolerance', 0.01)}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the polyline in a CAD application and verify "
+                "whether it should be closed or remain open."
+            ),
+        ))
+
+        # G039: polyline with unusually high vertex count
+    high_vertex_count_polylines = _find_high_vertex_count_polylines(
+        data, cfg
+    )
+
+    for polyline, vertex_count, max_vertices in high_vertex_count_polylines:
+        out.append(Finding(
+            "SUGGESTION",
+            "G039",
+            "Polyline has unusually high vertex count",
+            (
+                f"A polyline on layer '{polyline.layer}' "
+                f"contains {vertex_count} vertices, exceeding "
+                f"the configured limit of {max_vertices}. "
+                "This may indicate unnecessarily complex geometry."
+            ),
+            location=(
+                polyline.vertices[0]
+                if polyline.vertices
+                else None
+            ),
+            evidence=(
+                f"vertex_count={vertex_count}, "
+                f"max_vertices={max_vertices}, "
+                f"closed={polyline.closed}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the polyline in a CAD application and verify "
+                "whether its vertex count and geometric complexity are intentional."
             ),
         ))
 
@@ -2213,45 +2707,5 @@ def run_geometry(data, cfg, category):
                 ))
 
     return out
-def _find_near_duplicate_polyline_vertices(data, cfg):
-    """Find near-duplicate non-consecutive vertices in straight polylines."""
-    tol = float(cfg.get("match_tolerance", 0.01))
 
-    if not math.isfinite(tol) or tol <= 0:
-        tol = 0.01
 
-    near_duplicates = []
-
-    for polyline in data.polylines:
-        vertices = polyline.vertices
-        count = len(vertices)
-
-        if count < 3:
-            continue
-
-        # Skip curved polylines.
-        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
-            continue
-
-        for i in range(count):
-            for j in range(i + 1, count):
-                if j == i + 1:
-                    continue
-
-                if polyline.closed and i == 0 and j == count - 1:
-                    continue
-
-                first = vertices[i]
-                second = vertices[j]
-
-                distance = math.hypot(
-                    second[0] - first[0],
-                    second[1] - first[1],
-                )
-
-                if 0 < distance <= tol:
-                    near_duplicates.append(
-                        (polyline, i, j, distance)
-                    )
-
-    return near_duplicates

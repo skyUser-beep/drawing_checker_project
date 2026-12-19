@@ -2,6 +2,7 @@
 allowed_units: [mm, inch]
 match_tolerance: 0.01          # dimension/geometry matching tolerance (drawing units)
 short_line_threshold: 0.01
+max_polyline_vertices: 100
 required_title_block: [material, drawing_no, revision, scale]
 
 general_tolerance_regex: 'ISO\s*2768|GENERAL TOLERANCE|UNLESS OTHERWISE|±|\+/-|%%p'
