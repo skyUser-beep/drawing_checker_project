@@ -238,67 +238,70 @@ def _find_duplicate_polylines(data, cfg):
 
     return duplicates
 
-def _find_self_intersecting_polylines(data, cfg):
-    """Find straight polylines that intersect themselves."""
-    tol = float(cfg.get("match_tolerance", 0.01))
+def _segments_intersect(a, b, c, d, tol):
+    """Check whether two straight segments intersect within tolerance."""
 
-    if not math.isfinite(tol) or tol < 0:
-        tol = 0.01
-
-    def orientation(a, b, c):
-        dx = b[0] - a[0]
-        dy = b[1] - a[1]
+    def orientation(p1, p2, p3):
+        dx = p2[0] - p1[0]
+        dy = p2[1] - p1[1]
         length = math.hypot(dx, dy)
 
         if length <= tol:
             return None
 
         cross = (
-            dx * (c[1] - a[1])
-            - dy * (c[0] - a[0])
+            dx * (p3[1] - p1[1])
+            - dy * (p3[0] - p1[0])
         )
 
-        # Signed perpendicular distance from line AB.
         return cross / length
 
-    def on_segment(a, b, p):
+    def on_segment(p1, p2, point):
         return (
-            min(a[0], b[0]) - tol <= p[0] <= max(a[0], b[0]) + tol
+            min(p1[0], p2[0]) - tol <= point[0]
+            <= max(p1[0], p2[0]) + tol
             and
-            min(a[1], b[1]) - tol <= p[1] <= max(a[1], b[1]) + tol
+            min(p1[1], p2[1]) - tol <= point[1]
+            <= max(p1[1], p2[1]) + tol
         )
 
-    def segments_intersect(a, b, c, d):
-        o1 = orientation(a, b, c)
-        o2 = orientation(a, b, d)
-        o3 = orientation(c, d, a)
-        o4 = orientation(c, d, b)
+    o1 = orientation(a, b, c)
+    o2 = orientation(a, b, d)
+    o3 = orientation(c, d, a)
+    o4 = orientation(c, d, b)
 
-        if None in (o1, o2, o3, o4):
-            return False
-
-        if (
-            ((o1 > tol and o2 < -tol) or
-             (o1 < -tol and o2 > tol))
-            and
-            ((o3 > tol and o4 < -tol) or
-             (o3 < -tol and o4 > tol))
-        ):
-            return True
-
-        if abs(o1) <= tol and on_segment(a, b, c):
-            return True
-
-        if abs(o2) <= tol and on_segment(a, b, d):
-            return True
-
-        if abs(o3) <= tol and on_segment(c, d, a):
-            return True
-
-        if abs(o4) <= tol and on_segment(c, d, b):
-            return True
-
+    if None in (o1, o2, o3, o4):
         return False
+
+    if (
+        ((o1 > tol and o2 < -tol) or
+         (o1 < -tol and o2 > tol))
+        and
+        ((o3 > tol and o4 < -tol) or
+         (o3 < -tol and o4 > tol))
+    ):
+        return True
+
+    if abs(o1) <= tol and on_segment(a, b, c):
+        return True
+
+    if abs(o2) <= tol and on_segment(a, b, d):
+        return True
+
+    if abs(o3) <= tol and on_segment(c, d, a):
+        return True
+
+    if abs(o4) <= tol and on_segment(c, d, b):
+        return True
+
+    return False
+
+def _find_self_intersecting_polylines(data, cfg):
+    """Find straight polylines that intersect themselves."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol < 0:
+        tol = 0.01
 
     results = []
 
@@ -325,17 +328,18 @@ def _find_self_intersecting_polylines(data, cfg):
 
         for i in range(total):
             for j in range(i + 1, total):
-                # Adjacent segments naturally share endpoints.
                 if j == i + 1:
                     continue
 
-                # First and last segments of a closed polyline are adjacent.
                 if polyline.closed and i == 0 and j == total - 1:
                     continue
 
-                if segments_intersect(
-                    *segments[i],
-                    *segments[j],
+                if _segments_intersect(
+                    segments[i][0],
+                    segments[i][1],
+                    segments[j][0],
+                    segments[j][1],
+                    tol,
                 ):
                     results.append((polyline, i, j))
                     found = True
@@ -346,6 +350,74 @@ def _find_self_intersecting_polylines(data, cfg):
 
     return results
 
+def _find_narrow_clearance_closed_polylines(data, cfg):
+    """Find the minimum narrow clearance in each closed polyline."""
+    tol = float(cfg.get("match_tolerance", 0.01))
+
+    if not math.isfinite(tol) or tol <= 0:
+        tol = 0.01
+
+    clearance_threshold = tol
+    findings = []
+
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if not polyline.closed or count < 4:
+            continue
+
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        if any(
+            not math.isfinite(value)
+            for vertex in vertices
+            for value in vertex
+        ):
+            continue
+
+        segments = [
+            (vertices[i], vertices[(i + 1) % count])
+            for i in range(count)
+        ]
+
+        best_finding = None
+
+        for i in range(count):
+            for j in range(i + 1, count):
+                if j == i + 1:
+                    continue
+
+                if i == 0 and j == count - 1:
+                    continue
+
+                a, b = segments[i]
+                c, d = segments[j]
+
+                if _segments_intersect(a, b, c, d, 0.0):
+                    continue
+
+                distance = min(
+                    _point_to_segment_distance(a, c, d),
+                    _point_to_segment_distance(b, c, d),
+                    _point_to_segment_distance(c, a, b),
+                    _point_to_segment_distance(d, a, b),
+                )
+
+                if 0 < distance <= clearance_threshold:
+                    if (
+                        best_finding is None
+                        or distance < best_finding[3]
+                    ):
+                        best_finding = (
+                            polyline, i, j, distance
+                        )
+
+        if best_finding is not None:
+            findings.append(best_finding)
+
+    return findings
 
 def _find_short_polyline_segments(data, cfg):
     """Find zero-length or unusually short straight polyline segments."""
@@ -917,6 +989,64 @@ def _find_unusually_long_polyline_segments(data):
                     typical_length,
                     ratio,
                 ))
+
+    return findings
+
+def _find_high_compactness_ratio_polylines(data):
+    """Find closed polylines with unusually high perimeter-to-area ratios."""
+    ratio_threshold = 5.0
+    findings = []
+
+    for polyline in data.polylines:
+        if not polyline.closed:
+            continue
+
+        vertices = polyline.vertices
+        count = len(vertices)
+
+        if count < 3:
+            continue
+
+        if any(abs(bulge) > 1e-9 for bulge in polyline.bulges):
+            continue
+
+        if any(
+            not math.isfinite(value)
+            for vertex in vertices
+            for value in vertex
+        ):
+            continue
+
+        perimeter = 0.0
+        area_sum = 0.0
+
+        for i in range(count):
+            j = (i + 1) % count
+            x1, y1 = vertices[i]
+            x2, y2 = vertices[j]
+
+            perimeter += math.hypot(x2 - x1, y2 - y1)
+            area_sum += (x1 * y2) - (x2 * y1)
+
+        area = abs(area_sum) / 2.0
+
+        if (
+            not math.isfinite(perimeter)
+            or not math.isfinite(area)
+            or perimeter <= 0
+            or area <= 0
+        ):
+            continue
+
+        ratio = (perimeter ** 2) / (4.0 * math.pi * area)
+
+        if math.isfinite(ratio) and ratio >= ratio_threshold:
+            findings.append((
+                polyline,
+                perimeter,
+                area,
+                ratio,
+            ))
 
     return findings
 
@@ -2039,7 +2169,33 @@ def run_geometry(data, cfg, category):
             ),
         ))
 
-    
+    # G042: narrow clearance between non-adjacent closed polyline segments
+    narrow_clearances = _find_narrow_clearance_closed_polylines(data, cfg)
+
+    for polyline, first_index, second_index, distance in narrow_clearances:
+        out.append(Finding(
+            "SUGGESTION",
+            "G042",
+            "Closed polyline has narrow clearance between segments",
+            (
+                f"Two non-adjacent segments on layer '{polyline.layer}' "
+                f"are separated by only {distance:.6f}. "
+                "Please verify whether this narrow clearance is intentional."
+            ),
+            location=polyline.vertices[first_index],
+            evidence=(
+                f"first_segment={first_index}, "
+                f"second_segment={second_index}, "
+                f"clearance={distance}, "
+                f"vertices={polyline.vertices}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the highlighted segment pair in a CAD application "
+                "and verify the minimum clearance."
+            ),
+        ))
+
     # G027: zero-length or unusually short polyline segments
     short_polyline_segments = _find_short_polyline_segments(data, cfg)
 
@@ -2434,6 +2590,35 @@ def run_geometry(data, cfg, category):
             suggested_verification=(
                 "Inspect the highlighted segment in a CAD application "
                 "and verify whether its length is intentional."
+            ),
+        ))
+
+    # G041: closed polyline with unusually high compactness ratio
+    compact_polylines = _find_high_compactness_ratio_polylines(data)
+
+    for polyline, perimeter, area, ratio in compact_polylines:
+        out.append(Finding(
+            "SUGGESTION",
+            "G041",
+            "Closed polyline has unusually high compactness ratio",
+            (
+                f"A closed polyline on layer '{polyline.layer}' "
+                f"has a compactness ratio of {ratio:.3f}. "
+                "This may indicate an unusually elongated or irregular "
+                "boundary. Please verify whether this shape is intentional."
+            ),
+            location=polyline.vertices[0],
+            evidence=(
+                f"perimeter={perimeter}, "
+                f"area={area}, "
+                f"compactness_ratio={ratio}, "
+                f"ratio_threshold=5.0, "
+                f"vertex_count={len(polyline.vertices)}, "
+                f"layer={polyline.layer}"
+            ),
+            suggested_verification=(
+                "Inspect the closed polyline in a CAD application "
+                "and verify whether its shape is intentional."
             ),
         ))
 
