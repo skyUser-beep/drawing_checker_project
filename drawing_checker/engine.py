@@ -11,6 +11,11 @@ from .history import HistoryDB, compare_history
 from .models import Finding
 from .ai.dimension_parser import REVIEW_CONFIDENCE
 from .ai.image_validator import classifier_fallback_notice
+from .intelligence import (
+    run_dimension_intelligence,
+    run_hole_pattern_intelligence,
+    run_tolerance_intelligence,
+)
 
 ORDER = {"ERROR": 0, "WARNING": 1, "SUGGESTION": 2}
 SUPPORTED = (".dxf", ".dwg", ".pdf", ".jpg", ".jpeg", ".png") + IMAGE_EXTS
@@ -119,6 +124,13 @@ def verify(
     findings = run_rules(data, cfg, category)
     if data.source == "dxf":
         findings += run_geometry(data, cfg, category)
+        # Native dimension integrity checks use CAD definition points and
+        # never infer missing design intent from geometry alone.
+        findings += run_dimension_intelligence(data, cfg)
+        # Additional feature and tolerance analysis is additive: the existing
+        # geometry/rule checks above remain unchanged.
+        findings += run_hole_pattern_intelligence(data, cfg)
+        findings += run_tolerance_intelligence(data, cfg)
 
     # G025: dimension entities skipped during extraction
     if data.source == "dxf":

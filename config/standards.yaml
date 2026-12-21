@@ -49,3 +49,9 @@ history:
   top_k: 5
   min_refs: 3                 # minimum similar approved drawings required before flagging
   size_similarity: 0.25       # bounding box within 25% = similar
+
+# Conservative circular-feature grouping. Results are suggestions, not errors.
+hole_intelligence:
+  enabled: true
+  diameter_tolerance: 0.01
+  min_group_count: 2

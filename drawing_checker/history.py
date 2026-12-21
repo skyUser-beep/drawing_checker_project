@@ -8,9 +8,13 @@ def _features(data):
     w = h = 0.0
     if data.bbox:
         w, h = data.bbox[2] - data.bbox[0], data.bbox[3] - data.bbox[1]
+    circle_diameters = sorted(round(c.diameter, 2) for c in data.circles)
     return {
         "w": round(max(w, h), 2), "h": round(min(w, h), 2),
-        "holes": sorted(round(c.diameter, 2) for c in data.circles),
+        "holes": circle_diameters,
+        # These are circular-entity counts, not guaranteed hole counts. Older
+        # database rows remain readable because comparison treats this field as optional.
+        "hole_count": len(data.circles),
         "material": (data.title_block.get("material") or "").strip().lower(),
     }
 
@@ -76,8 +80,27 @@ def compare_history(data, cfg, category, db):
                 f"Ø{dia:g} does not appear in any similar approved drawing (refs: {ids}; "
                 f"their hole diameters: {sorted(all_ref)}). The engineer should verify. Do not auto-replace.",
                 evidence=f"refs={ids}"))
-    mats = {f["material"] for _, f in refs if f["material"]}
+    mats = {f["material"] for _, f in refs if f.get("material")}
     if feats["material"] and mats and feats["material"] not in mats:
         out.append(Finding("SUGGESTION", "H002", "Material differs from similar parts",
                            f"Similar approved parts use {sorted(mats)}, but this drawing specifies '{feats['material']}'."))
+
+    # Newer feature records include circular-entity counts. Do not compare old
+    # rows that predate this field, and only flag when all selected references
+    # agree on one count. This remains a review suggestion, not a design error.
+    reference_counts = [f.get("hole_count") for _, f in refs]
+    if (reference_counts and all(count is not None for count in reference_counts)
+            and len(set(reference_counts)) == 1
+            and feats["hole_count"] != reference_counts[0]):
+        ids = ", ".join(d for d, _ in refs)
+        out.append(Finding(
+            "SUGGESTION", "H003", "Circular feature count differs from similar approved parts",
+            (
+                f"This drawing contains {feats['hole_count']} circular entities, while "
+                f"the selected similar approved drawings ({ids}) each contain "
+                f"{reference_counts[0]}. Circular entities may not all be holes; "
+                "confirm the component match and intended feature count. No geometry was changed."
+            ),
+            evidence=f"current_count={feats['hole_count']}; reference_counts={reference_counts}; refs={ids}",
+        ))
     return out, len(refs)
