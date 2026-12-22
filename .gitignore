@@ -17,4 +17,5 @@ benchmarks/dxf_suite/
 /_g025_angle_360.dxf
 /_g025_negative_angle.dxf
 /samples/
-/benchmarks/reference_drawings/
+# Reference drawings - do not upload to GitHub
+benchmarks/reference_drawings/
