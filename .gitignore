@@ -6,12 +6,13 @@ reports/
 .pytest_cache/
 frontend/node_modules/
 benchmarks/dxf_suite/
-_g025_aligned_check
-_g025_angle_-45
-_g025_angle_0
-_g025_angle_30
-_g025_angle_90
-_g025_angle_180
-_g025_angle_270
-_g025_angle_360
-_g025_negative_angle
+# Temporary G025 test DXF files
+/_g025_aligned_check.dxf
+/_g025_angle_-45.dxf
+/_g025_angle_0.dxf
+/_g025_angle_30.dxf
+/_g025_angle_90.dxf
+/_g025_angle_180.dxf
+/_g025_angle_270.dxf
+/_g025_angle_360.dxf
+/_g025_negative_angle.dxf
