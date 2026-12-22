@@ -1,0 +1,194 @@
+<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Report - good.dxf</title><link rel='icon' href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232457f5'/%3E%3Cpath d='M8 22V10h9a4 4 0 010 8h-5' stroke='white' stroke-width='2.4' fill='none'/%3E%3C/svg%3E"><style>
+:root{--bg:#f5f7fb;--card:#ffffff;--text:#1b2433;--muted:#667085;--line:#e4e8f0;--brand:#2457f5;--brand-2:#1b44c8;
+--brand-soft:#e8eeff;--err:#d92d20;--err-bg:#fef3f2;--warn:#b54708;--warn-bg:#fffaeb;--info:#175cd3;--info-bg:#eff8ff;
+--ok:#067647;--ok-bg:#ecfdf3;--shadow:0 1px 2px rgba(16,24,40,.06),0 6px 20px rgba(16,24,40,.06);--r:14px}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1320;--card:#161d2e;--text:#e8ecf4;--muted:#9aa4b8;--line:#27304a;
+--brand:#6d8cff;--brand-2:#8aa3ff;--brand-soft:#1c2850;--err:#f97066;--err-bg:#3a1d1f;--warn:#fdb022;--warn-bg:#3a2e14;
+--info:#84caff;--info-bg:#16283f;--ok:#47cd89;--ok-bg:#12302a;--shadow:none}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--brand);text-decoration:none}a:hover{text-decoration:underline}
+.topbar{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(10px);
+border-bottom:1px solid var(--line)}
+.topbar .in{max-width:1240px;margin:0 auto;padding:0 20px;height:58px;display:flex;align-items:center;gap:28px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;color:var(--text)!important;text-decoration:none!important}
+.brand svg{width:28px;height:28px}
+.nav{display:flex;gap:4px}.nav a{padding:7px 14px;border-radius:9px;color:var(--muted);font-weight:500;text-decoration:none}
+.nav a:hover{background:var(--brand-soft);color:var(--brand)}.nav a.on{background:var(--brand-soft);color:var(--brand)}
+.wrap{max-width:1240px;margin:0 auto;padding:28px 20px 80px}
+.narrow{max-width:860px}
+h1{font-size:30px;line-height:1.2;margin:0 0 8px;letter-spacing:-.02em}h2{font-size:20px;margin:0 0 12px}h3{font-size:16px;margin:22px 0 10px}
+.lead{color:var(--muted);font-size:16px;margin:0 0 24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:22px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--card);color:var(--text);
+border-radius:10px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;transition:.15s}
+.btn:hover{border-color:var(--brand);color:var(--brand);text-decoration:none}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}.btn.primary:hover{background:var(--brand-2);color:#fff}
+.btn.primary:disabled{opacity:.45;cursor:not-allowed}.btn.big{width:100%;padding:14px;font-size:16px;margin-top:18px}
+.btn.sm{padding:5px 11px;font-size:13px;border-radius:8px}
+input[type=text],input:not([type]),select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);
+color:var(--text);font:inherit}
+input:focus,select:focus{outline:2px solid var(--brand);outline-offset:1px}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+/* dropzone */
+.dropzone{display:block;border:2px dashed var(--line);border-radius:var(--r);padding:38px 20px;text-align:center;cursor:pointer;transition:.15s;
+background:color-mix(in srgb,var(--brand-soft) 35%,var(--card))}
+.dropzone:hover,.dropzone.drag{border-color:var(--brand);background:var(--brand-soft)}
+.dz-icon{width:54px;height:54px;margin:0 auto 10px;color:var(--brand)}
+.dz-title{font-size:18px;font-weight:600}.dz-title u{color:var(--brand)}.dz-sub{color:var(--muted);margin-top:4px;font-size:14px}
+.chosen{display:inline-flex;align-items:center;gap:10px;margin-top:16px;padding:8px 14px;border-radius:999px;background:var(--ok-bg);color:var(--ok);font-weight:600}
+/* category cards */
+.cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.cat{position:relative}.cat input{position:absolute;opacity:0}
+.cat label{display:block;border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;transition:.15s;height:100%}
+.cat label b{display:block}.cat label span{color:var(--muted);font-size:13px}
+.cat label:hover{border-color:var(--brand)}
+.cat input:checked+label{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 18%,transparent)}
+.switch-row{display:flex;align-items:center;gap:12px;margin-top:18px;cursor:pointer}
+.switch-row input{width:42px;height:24px;appearance:none;background:var(--line);border-radius:999px;position:relative;cursor:pointer;transition:.2s;flex:none}
+.switch-row input::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+.switch-row input:checked{background:var(--brand)}.switch-row input:checked::after{left:21px}
+.switch-row small{display:block;color:var(--muted)}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:26px}
+.feat{padding:18px}.feat .ic{font-size:22px}.feat b{display:block;margin:6px 0 2px}.feat span{color:var(--muted);font-size:14px}
+/* pills & badges */
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:.02em;
+background:var(--brand-soft);color:var(--brand)}
+.pill.err{background:var(--err-bg);color:var(--err)}.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.info{background:var(--info-bg);color:var(--info)}.pill.ok{background:var(--ok-bg);color:var(--ok)}.pill.gray{background:var(--line);color:var(--muted)}
+/* tables */
+table{width:100%;border-collapse:collapse}th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+td{padding:12px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--brand-soft)}
+.empty{text-align:center;color:var(--muted);padding:34px 10px}
+.scroll-x{overflow-x:auto}
+/* run page */
+.runhead{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:18px}
+.runhead h1{font-size:24px;margin:0;word-break:break-all}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.stat{padding:16px 18px;border-radius:var(--r);border:1px solid var(--line);background:var(--card)}
+.stat .n{font-size:30px;font-weight:700;line-height:1}.stat .l{color:var(--muted);font-size:13px;margin-top:4px}
+.stat.err .n{color:var(--err)}.stat.warn .n{color:var(--warn)}.stat.info .n{color:var(--info)}
+.progress{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:10px}.progress i{display:block;height:100%;background:var(--ok);transition:.3s}
+.layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:980px){.layout{grid-template-columns:1fr}}
+.sticky{position:sticky;top:74px}
+.pv-bar{display:flex;align-items:center;gap:8px;margin-bottom:10px}.pv-bar h2{margin:0;flex:1}
+.vp{overflow:auto;max-height:72vh;background:#fff;border:1px solid var(--line);border-radius:12px}
+.vp-inner{width:100%}.vp svg,.vp img{display:block;width:100%;height:auto}
+.drawing-overlay{position:relative;display:block;width:100%}.drawing-overlay img{display:block;width:100%;height:auto}
+.drawing-overlay svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.vp-inner.fit .drawing-overlay{width:100%}.vp-inner.fit .drawing-overlay img{width:100%;max-height:none}
+.vp-inner.fit .drawing-overlay svg{width:100%;height:100%;max-height:none;margin:0}
+.vp-inner.fit svg,.vp-inner.fit img{width:auto;max-width:100%;max-height:66vh;margin:0 auto}
+.mk{cursor:pointer;transition:opacity .15s}.has-hl .mk:not(.hl){opacity:.18!important}.mk.hl circle{stroke-width:2.2!important}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.tab{border:1px solid var(--line);background:var(--card);color:var(--muted);padding:6px 13px;border-radius:999px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.tab.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.fnd{border:1px solid var(--line);border-left:5px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;background:var(--card);transition:.15s}
+.fnd[data-sev=ERROR]{border-left-color:var(--err)}.fnd[data-sev=WARNING]{border-left-color:var(--warn)}.fnd[data-sev=SUGGESTION]{border-left-color:var(--info)}
+.fnd.sel{box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 25%,transparent);border-color:var(--brand)}
+.fnd[data-status=accepted],.fnd[data-status=corrected],.fnd[data-status=not_applicable],.fnd[data-status=rejected]{opacity:.62}
+.fnd header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;cursor:pointer}.fnd h4{margin:0;font-size:15px;flex:1;min-width:160px}
+.fnd p{margin:8px 0 0}.ev{margin-top:6px;font-size:13px;color:var(--muted);font-family:ui-monospace,Consolas,monospace}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.seg button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:8px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}
+.seg button:hover{border-color:var(--brand);color:var(--brand)}.fnd[data-status=open] .seg .ro{display:none}.seg button.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:6px 14px;margin:0}.kv dt{color:var(--muted)}.kv dd{margin:0;font-weight:600;word-break:break-word}
+.signbox{margin-top:16px}.signbox .row{display:flex;gap:10px;flex-wrap:wrap}.signbox input{flex:1;min-width:180px}
+.banner{padding:14px 16px;border-radius:12px;font-weight:600;margin-top:16px}.banner.ok{background:var(--ok-bg);color:var(--ok)}
+.banner.warn{background:var(--warn-bg);color:var(--warn)}.hint{color:var(--muted);font-size:13px;margin-top:8px}
+/* overlay + toast */
+.busy{position:fixed;inset:0;background:rgba(10,15,30,.55);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;z-index:50}
+.busy.on{display:flex}.busy .box{background:var(--card);padding:28px 34px;border-radius:16px;text-align:center;max-width:360px}
+.spin{width:40px;height:40px;border:4px solid var(--line);border-top-color:var(--brand);border-radius:50%;margin:0 auto 14px;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(30px);background:#1b2433;color:#fff;padding:11px 18px;border-radius:12px;
+opacity:0;transition:.25s;z-index:60;font-weight:600;max-width:90vw}.toast.on{opacity:1;transform:translateX(-50%)}.toast.err{background:var(--err)}
+.errbox{max-width:620px;margin:60px auto;text-align:center}.errbox .big{font-size:46px}
+@media(max-width:640px){.brand .bt{display:none}.topbar .in{gap:12px}.stats{grid-template-columns:1fr 1fr}.wrap{padding:20px 14px 60px}h1{font-size:24px}.nav a{padding:6px 10px}}
+@media print{.topbar,.seg,.tabs,.signbox,.pv-bar .btn{display:none!important}.layout{grid-template-columns:1fr}.sticky{position:static}.vp{max-height:none}}
+</style></head><body><div class='topbar'><div class='in'><span class='brand'><svg viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#2457f5"/><path d="M8 22V10h9a4 4 0 010 8h-5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="22.5" cy="22.5" r="3" stroke="#fff" stroke-width="2"/></svg><span class='bt'>Drawing Checker</span></span></div></div><main class='wrap'>
+<div class='runhead'><h1>good.dxf</h1><span class='pill'>default</span>
+<span class='pill gray'>DXF</span><span id='state' class='pill warn' data-validation='not_checked' data-image='0'>Review pending</span></div>
+<div class='stats'>
+ <div class='stat err'><div class='n' id='nE'>0</div><div class='l'>Open errors</div></div>
+ <div class='stat warn'><div class='n' id='nW'>2</div><div class='l'>Open warnings</div></div>
+ <div class='stat info'><div class='n' id='nS'>12</div><div class='l'>Open suggestions</div></div>
+ <div class='stat'><div class='n' id='prt' style='font-size:18px;padding:6px 0'>0 of 14 resolved</div>
+  <div class='progress'><i id='pr' style='width:0%'></i></div></div>
+</div>
+<div class='layout'>
+ <section class='card sticky'>
+  <div class='pv-bar'><h2>Drawing preview</h2>
+   <button class='btn sm' onclick='setZoom(zoom/1.25)'>&minus;</button>
+   <button class='btn sm' onclick='fit()'>Fit</button>
+   <button class='btn sm' onclick='setZoom(zoom*1.25)'>+</button></div>
+  <div class='vp' id='vp'><div class='vp-inner fit' id='vi'><svg viewBox="0 0 149.5 185.2" xmlns="http://www.w3.org/2000/svg" style="width:100%;background:#fff"><polyline points="17.08,77.08 117.08,77.08 117.08,17.08 17.08,17.08 17.08,77.08" fill="none" stroke="#222" stroke-width="0.35"/><polyline points="38.08,47.08 37.61,49.42 36.32,51.32 34.42,52.61 32.08,53.08 29.74,52.61 27.84,51.32 26.55,49.42 26.08,47.08 26.55,44.74 27.84,42.84 29.74,41.55 32.08,41.08 34.42,41.55 36.32,42.84 37.61,44.74 38.08,47.08" fill="none" stroke="#222" stroke-width="0.35"/><polyline points="108.08,47.08 107.61,49.42 106.32,51.32 104.42,52.61 102.08,53.08 99.74,52.61 97.84,51.32 96.55,49.42 96.08,47.08 96.55,44.74 97.84,42.84 99.74,41.55 102.08,41.08 104.42,41.55 106.32,42.84 107.61,44.74 108.08,47.08" fill="none" stroke="#222" stroke-width="0.35"/><polyline points="17.08,77.20 17.08,92.45" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="117.08,77.20 117.08,92.45" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="17.08,92.08 117.08,92.08" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="117.20,77.08 132.45,77.08" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="117.20,17.08 132.45,17.08" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="132.08,77.08 132.08,17.08" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="27.66,51.50 26.71,52.45" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="106.50,51.50 107.45,52.45" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="32.08,47.20 32.08,107.45" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="102.08,47.20 102.08,107.45" fill="none" stroke="#2a7" stroke-width="0.35"/><polyline points="32.08,107.08 102.08,107.08" fill="none" stroke="#2a7" stroke-width="0.35"/><text x="17.08" y="127.08" font-size="3.00" fill="#333">DRG NO: BRK-NEW</text><text x="17.08" y="133.08" font-size="3.00" fill="#333">REV: 02</text><text x="17.08" y="139.08" font-size="3.00" fill="#333">SCALE: 1:1</text><text x="17.08" y="145.08" font-size="3.00" fill="#333">UNITS: mm</text><text x="17.08" y="151.08" font-size="3.00" fill="#333">MATERIAL: Mild Steel</text><text x="17.08" y="162.08" font-size="3.00" fill="#333">GENERAL TOLERANCE ISO 2768-m</text><text x="17.08" y="168.08" font-size="3.00" fill="#333">SURFACE FINISH Ra 3.2</text><g class="mk" id="m0" opacity="1"><circle cx="17.08" cy="77.08" r="5.98" fill="none" stroke="#e8a200" stroke-width="0.8"/><text x="23.91" y="70.25" font-size="6.83" fill="#e8a200" font-weight="bold">#1</text></g><g class="mk" id="m1" opacity="1"><circle cx="17.08" cy="77.08" r="5.98" fill="none" stroke="#e8a200" stroke-width="0.8"/><text x="23.91" y="70.25" font-size="6.83" fill="#e8a200" font-weight="bold">#2</text></g><g class="mk" id="m2" opacity="1"><circle cx="17.08" cy="77.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="23.91" y="70.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#3</text></g><g class="mk" id="m3" opacity="1"><circle cx="17.08" cy="127.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="23.91" y="120.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#4</text></g><g class="mk" id="m4" opacity="1"><circle cx="17.08" cy="133.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="23.91" y="126.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#5</text></g><g class="mk" id="m5" opacity="1"><circle cx="17.08" cy="139.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="23.91" y="132.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#6</text></g><g class="mk" id="m6" opacity="1"><circle cx="17.08" cy="145.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="23.91" y="138.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#7</text></g><g class="mk" id="m7" opacity="1"><circle cx="17.08" cy="151.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="23.91" y="144.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#8</text></g><g class="mk" id="m8" opacity="1"><circle cx="17.08" cy="162.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="23.91" y="155.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#9</text></g><g class="mk" id="m9" opacity="1"><circle cx="17.08" cy="168.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="23.91" y="161.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#10</text></g><g class="mk" id="m10" opacity="1"><circle cx="67.08" cy="91.86" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="73.91" y="85.02" font-size="6.83" fill="#1a73e8" font-weight="bold">#11</text></g><g class="mk" id="m11" opacity="1"><circle cx="131.86" cy="47.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="138.69" y="40.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#12</text></g><g class="mk" id="m12" opacity="1"><circle cx="67.08" cy="106.86" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="73.91" y="100.02" font-size="6.83" fill="#1a73e8" font-weight="bold">#13</text></g><g class="mk" id="m13" opacity="1"><circle cx="67.08" cy="47.08" r="5.98" fill="none" stroke="#1a73e8" stroke-width="0.8"/><text x="73.91" y="40.25" font-size="6.83" fill="#1a73e8" font-weight="bold">#14</text></g></svg></div></div>
+  
+  <div class='hint'>Click a marker or a finding to locate it. Ctrl + scroll to zoom.</div>
+ </section>
+ <section>
+  <div class='tabs'><button class='tab on' data-f='all' onclick="filter('all')">All (14)</button><button class='tab' data-f='ERROR' onclick="filter('ERROR')">Errors</button><button class='tab' data-f='WARNING' onclick="filter('WARNING')">Warnings</button><button class='tab' data-f='SUGGESTION' onclick="filter('SUGGESTION')">Suggestions</button><button class='tab' data-f='open' onclick="filter('open')">Open only</button></div>
+  <article class='fnd' id='f0' data-i='0' data-sev='WARNING' data-status='open'><header><span class='pill warn'>WARNING</span><span class='pill gray'>G026</span><h4>Self-intersecting polyline</h4><span class='pill gray stp'>Open</span></header><p>A polyline on layer &#x27;OUTLINE&#x27; intersects itself. Please verify whether the profile geometry is intentional.</p><div class='ev'>first_segment=0, second_segment=3, vertices=[(0.0, 0.0), (100.0, 0.0), (100.0, 60.0), (0.0, 60.0), (0.0, 0.0)], closed=False, layer=OUTLINE</div><div class='hint'>Inspect the polyline in a CAD application and verify whether the self-intersection is intentional.</div></article><article class='fnd' id='f1' data-i='1' data-sev='WARNING' data-status='open'><header><span class='pill warn'>WARNING</span><span class='pill gray'>G030</span><h4>Non-consecutive repeated polyline vertices</h4><span class='pill gray stp'>Open</span></header><p>A polyline on layer &#x27;OUTLINE&#x27; contains repeated non-consecutive vertices. This may indicate self-touching or unintended geometry.</p><div class='ev'>first_vertex=0, second_vertex=4, coordinate=(0.0, 0.0), vertices=[(0.0, 0.0), (100.0, 0.0), (100.0, 60.0), (0.0, 60.0), (0.0, 0.0)], closed=False, layer=OUTLINE</div><div class='hint'>Inspect the polyline in a CAD application and verify whether the repeated vertices are intentional.</div></article><article class='fnd' id='f2' data-i='2' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G038</span><h4>Open polyline has nearly coincident endpoints</h4><span class='pill gray stp'>Open</span></header><p>An open polyline on layer &#x27;OUTLINE&#x27; has endpoints separated by only 0.000000. It may have been intended to be closed.</p><div class='ev'>start=(0.0, 0.0), end=(0.0, 0.0), endpoint_distance=0.0, tolerance=0.01, layer=OUTLINE</div><div class='hint'>Inspect the polyline in a CAD application and verify whether it should be closed or remain open.</div></article><article class='fnd' id='f3' data-i='3' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G018</span><h4>Text outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The insertion point of text &#x27;DRG NO: BRK-NEW&#x27; lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.</p><div class='ev'>text=DRG NO: BRK-NEW, location=(0.0, -50.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div></article><article class='fnd' id='f4' data-i='4' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G018</span><h4>Text outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The insertion point of text &#x27;REV: 02&#x27; lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.</p><div class='ev'>text=REV: 02, location=(0.0, -56.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div></article><article class='fnd' id='f5' data-i='5' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G018</span><h4>Text outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The insertion point of text &#x27;SCALE: 1:1&#x27; lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.</p><div class='ev'>text=SCALE: 1:1, location=(0.0, -62.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div></article><article class='fnd' id='f6' data-i='6' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G018</span><h4>Text outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The insertion point of text &#x27;UNITS: mm&#x27; lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.</p><div class='ev'>text=UNITS: mm, location=(0.0, -68.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div></article><article class='fnd' id='f7' data-i='7' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G018</span><h4>Text outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The insertion point of text &#x27;MATERIAL: Mild Steel&#x27; lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.</p><div class='ev'>text=MATERIAL: Mild Steel, location=(0.0, -74.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div></article><article class='fnd' id='f8' data-i='8' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G018</span><h4>Text outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The insertion point of text &#x27;GENERAL TOLERANCE ISO 2768-m&#x27; lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.</p><div class='ev'>text=GENERAL TOLERANCE ISO 2768-m, location=(0.0, -85.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div></article><article class='fnd' id='f9' data-i='9' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G018</span><h4>Text outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The insertion point of text &#x27;SURFACE FINISH Ra 3.2&#x27; lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.</p><div class='ev'>text=SURFACE FINISH Ra 3.2, location=(0.0, -91.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div></article><article class='fnd' id='f10' data-i='10' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G021</span><h4>Dimension annotation outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The rendered dimension annotation extends outside the configured drawing outline boundary. This may be intentional; please verify its placement.</p><div class='ev'>display_text=&#x27;10000&#x27;, text_bbox=(49.5144099590723, -14.934703274215552, 50.4855900409277, -14.615296725784448), space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div><div class='hint'>Verify whether the dimension annotation is intentionally placed outside the drawing boundary.</div></article><article class='fnd' id='f11' data-i='11' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G021</span><h4>Dimension annotation outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The rendered dimension annotation extends outside the configured drawing outline boundary. This may be intentional; please verify its placement.</p><div class='ev'>display_text=&#x27;6000&#x27;, text_bbox=(114.61529672578445, 29.611527967257846, 114.93470327421556, 30.388472032742154), space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div><div class='hint'>Verify whether the dimension annotation is intentionally placed outside the drawing boundary.</div></article><article class='fnd' id='f12' data-i='12' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>G021</span><h4>Dimension annotation outside drawing boundary</h4><span class='pill gray stp'>Open</span></header><p>The rendered dimension annotation extends outside the configured drawing outline boundary. This may be intentional; please verify its placement.</p><div class='ev'>display_text=&#x27;7000&#x27;, text_bbox=(49.61152796725784, -29.93470327421555, 50.38847203274216, -29.615296725784447), space=model, boundary=(0.0, 0.0, 100.0, 60.0)</div><div class='hint'>Verify whether the dimension annotation is intentionally placed outside the drawing boundary.</div></article><article class='fnd' id='f13' data-i='13' data-sev='SUGGESTION' data-status='open'><header><span class='pill info'>SUGGESTION</span><span class='pill gray'>HI001</span><h4>Repeated circular features identified</h4><span class='pill gray stp'>Open</span></header><p>Found 2 circular entities with an average diameter of 12 on layer &#x27;OUTLINE&#x27;. These may be holes, bosses, counterbores, or other circular features. Verify the intended feature type, quantity, diameter, and position callouts.</p><div class='ev'>count=2; average_diameter=12; bbox=(15,30,85,30); nearest_neighbor_distances=[70, 70]</div><div class='hint'>Confirm whether these circular entities are holes or another feature, then compare their quantity and locations with the dimension callouts.</div></article>
+  <div id='none' class='card empty' style='display:none'>Nothing in this filter.</div>
+  <div class='card' style='margin-top:16px'><h2>Title block</h2><dl class='kv'><dt>Drawing No</dt><dd>BRK-NEW</dd><dt>Revision</dt><dd>02</dd><dt>Scale</dt><dd>1:1</dd><dt>Units</dt><dd>mm</dd><dt>Material</dt><dd>Mild Steel</dd></dl>
+   <h3>Report details</h3><dl class='kv'><dt>Category</dt><dd>default</dd><dt>Input</dt><dd>DXF</dd><dt>Units</dt><dd>mm</dd><dt>Approved refs</dt><dd>0</dd><dt>Generated</dt><dd>2026-12-22 16:33</dd></dl><div class='banner warn'>Final engineering approval: pending. This tool only recommends; the responsible engineer reviews and releases the drawing.</div></div>
+ </section>
+</div></main><script>
+function toast(m,t){let e=document.getElementById('toast');if(!e){e=document.createElement('div');e.id='toast';e.className='toast';document.body.appendChild(e)}
+e.textContent=m;e.className='toast on'+(t==='err'?' err':'');clearTimeout(window._tt);window._tt=setTimeout(()=>e.className='toast',3200)}
+
+const RUN=null;const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const LABEL={"open": "Open", "accepted": "Accepted", "rejected": "Rejected", "corrected": "Corrected", "not_applicable": "Not applicable"};let zoom=1,flt='all';
+function setZoom(z){zoom=Math.max(.5,Math.min(6,z));const v=$('#vi');v.classList.remove('fit');v.style.width=(zoom*100)+'%'}
+function fit(){zoom=1;const v=$('#vi');v.classList.add('fit');v.style.width='100%'}
+function select(i,scroll){$$('.fnd').forEach(e=>e.classList.toggle('sel',+e.dataset.i===i));
+ const svg=$('#vi svg');if(!svg)return;svg.classList.toggle('has-hl',i!==null);
+ $$('.mk').forEach(m=>m.classList.toggle('hl',m.id==='m'+i));
+ const m=$('#m'+i);if(m&&scroll)m.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'})}
+function filter(f){flt=f;$$('.tab').forEach(t=>t.classList.toggle('on',t.dataset.f===f));apply()}
+function apply(){let n=0;$$('.fnd').forEach(e=>{const ok=flt==='all'||(flt==='open'?e.dataset.status==='open':e.dataset.sev===flt);
+ e.style.display=ok?'':'none';if(ok)n++});$('#none').style.display=n?'none':''}
+function recount(){const c={ERROR:0,WARNING:0,SUGGESTION:0};let done=0,n=0;
+ $$('.fnd').forEach(e=>{n++;if(e.dataset.status==='open')c[e.dataset.sev]++;else done++});
+ $('#nE').textContent=c.ERROR;$('#nW').textContent=c.WARNING;$('#nS').textContent=c.SUGGESTION;
+ $('#pr').style.width=(n?done/n*100:100)+'%';$('#prt').textContent=done+' of '+n+' resolved';
+ const st=$('#state');
+const imageBlocked=!!(
+ st &&
+ st.dataset.image==='1' &&
+ st.dataset.validation!=='likely_drawing'
+);
+
+if(st&&!st.dataset.signed){
+ st.className='pill '+(c.ERROR||imageBlocked?'err':'warn');
+ st.textContent=c.ERROR
+  ?('Not ready: '+c.ERROR+' open error'+(c.ERROR>1?'s':''))
+  :(imageBlocked?'Manual review required':'Ready for sign-off');
+}
+
+const b=$('#signbtn');
+if(b){
+ b.disabled=c.ERROR>0||imageBlocked;
+ $('#signhint').textContent=c.ERROR>0
+  ?c.ERROR+' error(s) still open. Resolve them first.'
+  :(imageBlocked
+   ?'Image validation is not confirmed. Manual review is required.'
+   :'All errors resolved. Enter your name and sign off.');
+}
+}
+async function setStatus(i,s){if(RUN===null)return;let note='';
+ if(s==='corrected'){note=prompt('Enter the corrected reading or symbol:');if(note===null)return}
+ const r=await fetch('/api/run/'+RUN+'/finding/'+i,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:s,note})});
+ if(!r.ok){toast((await r.json()).detail||'Failed','err');return}
+ const e=$('#f'+i);e.dataset.status=s;e.querySelector('.stp').textContent=LABEL[s];
+ let rn=e.querySelector('.review-note');if(note){if(!rn){rn=document.createElement('div');rn.className='ev review-note';e.appendChild(rn)}rn.textContent='Reviewer correction: '+note}else if(rn)rn.remove();
+ e.querySelectorAll('.seg button:not(.ro)').forEach(b=>b.classList.toggle('on',b.dataset.s===s));recount();apply();toast('Marked as '+LABEL[s])}
+async function signOff(){const r=await fetch('/api/run/'+RUN+'/signoff',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({engineer:$('#eng').value})});
+ if(r.ok){location.reload()}else{toast((await r.json()).detail||'Failed','err')}}
+$$('.mk').forEach(m=>m.addEventListener('click',()=>{const i=+m.id.slice(1);select(i);$('#f'+i).scrollIntoView({block:'center',behavior:'smooth'})}));
+$$('.fnd header').forEach(h=>h.addEventListener('click',()=>select(+h.parentElement.dataset.i,true)));
+$('#vp').addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();setZoom(zoom*(e.deltaY<0?1.15:1/1.15))}},{passive:false});
+recount();apply();
+</script></body></html>

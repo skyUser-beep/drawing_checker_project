@@ -1493,4 +1493,593 @@ def run_hole_pattern_intelligence(data, cfg) -> list[Finding]:
             ),
         ))
 
+    # HI018: Detect approximately aligned circular features.
+    alignment_tolerance = float(
+        settings.get("circle_alignment_tolerance", 0.01)
+    )
+
+    if (
+        not math.isfinite(alignment_tolerance)
+        or alignment_tolerance <= 0
+    ):
+        alignment_tolerance = 0.01
+
+    circles_by_layer = defaultdict(list)
+
+    for circle in getattr(data, "circles", ()):
+        if not _finite_circle(circle):
+            continue
+
+        circles_by_layer[getattr(circle, "layer", "")].append(circle)
+
+    alignment_number = 0
+
+    for layer, circles in circles_by_layer.items():
+        if len(circles) < 3:
+            continue
+
+        for axis in ("x", "y"):
+            coordinates = [
+                float(circle.center[0] if axis == "x" else circle.center[1])
+                for circle in circles
+            ]
+
+            if max(coordinates) - min(coordinates) > alignment_tolerance:
+                continue
+
+            alignment_number += 1
+
+            findings.append(Finding(
+                "SUGGESTION",
+                "HI018",
+                "Circular features are approximately aligned",
+                (
+                    f"At least three circular features on layer '{layer}' "
+                    f"have nearly the same {axis.upper()} coordinate. "
+                    "Verify whether this alignment is intentional."
+                ),
+                location=(
+                    float(circles[0].center[0]),
+                    float(circles[0].center[1]),
+                ),
+                evidence=(
+                    f"layer={layer}; axis={axis.upper()}; "
+                    f"coordinate_range={max(coordinates) - min(coordinates):.8g}; "
+                    f"tolerance={alignment_tolerance:.8g}; "
+                    f"circle_count={len(circles)}"
+                ),
+                issue_id=f"HI018-{alignment_number:04d}",
+                suggested_verification=(
+                    "Check the circular feature center coordinates "
+                    "and confirm the intended alignment."
+                ),
+            ))
+
+    # HI019: Detect unusually large nearest-neighbor spacing.
+    spacing_ratio_limit = float(
+        settings.get("circle_large_spacing_ratio", 3.0)
+    )
+
+    if (
+        not math.isfinite(spacing_ratio_limit)
+        or spacing_ratio_limit <= 1.0
+    ):
+        spacing_ratio_limit = 3.0
+
+    large_spacing_number = 0
+
+    for layer, circles in circles_by_layer.items():
+        if len(circles) < 3:
+            continue
+
+        nearest_distances = _nearest_neighbor_distances(circles)
+
+        if len(nearest_distances) < 3:
+            continue
+
+        typical_spacing = sum(nearest_distances) / len(nearest_distances)
+
+        if not math.isfinite(typical_spacing) or typical_spacing <= 0:
+            continue
+
+        for index, circle in enumerate(circles):
+            distances = [
+                math.hypot(
+                    float(circle.center[0]) - float(other.center[0]),
+                    float(circle.center[1]) - float(other.center[1]),
+                )
+                for other_index, other in enumerate(circles)
+                if other_index != index
+            ]
+
+            if not distances:
+                continue
+
+            nearest_spacing = min(distances)
+
+            if nearest_spacing <= typical_spacing * spacing_ratio_limit:
+                continue
+
+            large_spacing_number += 1
+
+            cx = float(circle.center[0])
+            cy = float(circle.center[1])
+
+            findings.append(Finding(
+                "SUGGESTION",
+                "HI019",
+                "Circular feature has unusually large spacing",
+                (
+                    f"A circular feature on layer '{layer}' has a "
+                    "nearest-neighbor distance much larger than the "
+                    "typical spacing on that layer. Verify its position."
+                ),
+                location=(cx, cy),
+                evidence=(
+                    f"layer={layer}; nearest_spacing={nearest_spacing:.8g}; "
+                    f"typical_spacing={typical_spacing:.8g}; "
+                    f"ratio={nearest_spacing / typical_spacing:.8g}; "
+                    f"limit={spacing_ratio_limit:.8g}"
+                ),
+                issue_id=f"HI019-{large_spacing_number:04d}",
+                suggested_verification=(
+                    "Check the feature position and its intended spacing "
+                    "relative to neighboring circular features."
+                ),
+            ))
+
+    # HI020: Detect circular features below the configured minimum radius.
+    minimum_circle_radius = float(
+        settings.get("minimum_circle_radius", 0.0)
+    )
+
+    if (
+        math.isfinite(minimum_circle_radius)
+        and minimum_circle_radius > 0
+    ):
+        small_circle_number = 0
+
+        for circle in getattr(data, "circles", ()):
+            if not _finite_circle(circle):
+                continue
+
+            radius = float(circle.radius)
+
+            if radius >= minimum_circle_radius:
+                continue
+
+            small_circle_number += 1
+
+            cx = float(circle.center[0])
+            cy = float(circle.center[1])
+
+            findings.append(Finding(
+                "SUGGESTION",
+                "HI020",
+                "Circular feature below minimum radius",
+                (
+                    f"A circular feature on layer "
+                    f"'{getattr(circle, 'layer', '')}' has a radius "
+                    "below the configured minimum. Verify its size."
+                ),
+                location=(cx, cy),
+                evidence=(
+                    f"radius={radius:.8g}; "
+                    f"minimum_radius={minimum_circle_radius:.8g}"
+                ),
+                issue_id=f"HI020-{small_circle_number:04d}",
+                suggested_verification=(
+                    "Check the circle radius against the drawing "
+                    "requirements and configured minimum."
+                ),
+            ))
+
+    # HI021: Detect circular features above the configured maximum radius.
+    maximum_circle_radius = float(
+        settings.get("maximum_circle_radius", 0.0)
+    )
+
+    if (
+        math.isfinite(maximum_circle_radius)
+        and maximum_circle_radius > 0
+    ):
+        large_circle_number = 0
+
+        for circle in getattr(data, "circles", ()):
+            if not _finite_circle(circle):
+                continue
+
+            radius = float(circle.radius)
+
+            if radius <= maximum_circle_radius:
+                continue
+
+            large_circle_number += 1
+
+            cx = float(circle.center[0])
+            cy = float(circle.center[1])
+
+            findings.append(Finding(
+                "SUGGESTION",
+                "HI021",
+                "Circular feature above maximum radius",
+                (
+                    f"A circular feature on layer "
+                    f"'{getattr(circle, 'layer', '')}' has a radius "
+                    "above the configured maximum. Verify its size."
+                ),
+                location=(cx, cy),
+                evidence=(
+                    f"radius={radius:.8g}; "
+                    f"maximum_radius={maximum_circle_radius:.8g}"
+                ),
+                issue_id=f"HI021-{large_circle_number:04d}",
+                suggested_verification=(
+                    "Check the circle radius against the drawing "
+                    "requirements and configured maximum."
+                ),
+            ))
+
+    # HI022: Detect similar-sized circles with widely separated centers.
+    diameter_tolerance = float(
+        settings.get("circle_similar_diameter_tolerance", 0.01)
+    )
+    spacing_ratio_limit = float(
+        settings.get("circle_separated_spacing_ratio", 3.0)
+    )
+
+    if (
+        not math.isfinite(diameter_tolerance)
+        or diameter_tolerance < 0
+    ):
+        diameter_tolerance = 0.01
+
+    if (
+        not math.isfinite(spacing_ratio_limit)
+        or spacing_ratio_limit <= 1.0
+    ):
+        spacing_ratio_limit = 3.0
+
+    separated_circle_number = 0
+
+    for layer, circles in circles_by_layer.items():
+        if len(circles) < 3:
+            continue
+
+        nearest_distances = _nearest_neighbor_distances(circles)
+
+        if not nearest_distances:
+            continue
+
+        typical_spacing = sum(nearest_distances) / len(nearest_distances)
+
+        if not math.isfinite(typical_spacing) or typical_spacing <= 0:
+            continue
+
+        for i, circle_a in enumerate(circles):
+            for circle_b in circles[i + 1:]:
+                radius_a = float(circle_a.radius)
+                radius_b = float(circle_b.radius)
+
+                if abs(radius_a - radius_b) > diameter_tolerance:
+                    continue
+
+                center_distance = math.hypot(
+                    float(circle_a.center[0]) - float(circle_b.center[0]),
+                    float(circle_a.center[1]) - float(circle_b.center[1]),
+                )
+
+                if center_distance <= typical_spacing * spacing_ratio_limit:
+                    continue
+
+                separated_circle_number += 1
+
+                cx = (
+                    float(circle_a.center[0]) +
+                    float(circle_b.center[0])
+                ) / 2.0
+                cy = (
+                    float(circle_a.center[1]) +
+                    float(circle_b.center[1])
+                ) / 2.0
+
+                findings.append(Finding(
+                    "SUGGESTION",
+                    "HI022",
+                    "Similar-sized circular features are widely separated",
+                    (
+                        f"Two similar-sized circular features on layer "
+                        f"'{layer}' have centers farther apart than the "
+                        "configured spacing ratio. Verify their placement."
+                    ),
+                    location=(cx, cy),
+                    evidence=(
+                        f"layer={layer}; center_distance={center_distance:.8g}; "
+                        f"typical_spacing={typical_spacing:.8g}; "
+                        f"ratio={center_distance / typical_spacing:.8g}; "
+                        f"diameter_difference={abs(radius_a - radius_b) * 2:.8g}"
+                    ),
+                    issue_id=f"HI022-{separated_circle_number:04d}",
+                    suggested_verification=(
+                        "Review both circular feature positions and confirm "
+                        "that their separation is intentional."
+                    ),
+                ))
+
+    # HI023: Detect duplicate circular features across different layers.
+    duplicate_tolerance = float(
+        settings.get("match_tolerance", 0.01)
+    )
+
+    if (
+        not math.isfinite(duplicate_tolerance)
+        or duplicate_tolerance < 0
+    ):
+        duplicate_tolerance = 0.01
+
+    cross_layer_duplicate_number = 0
+    all_circles = [
+        circle
+        for circle in getattr(data, "circles", ())
+        if _finite_circle(circle)
+    ]
+
+    for i, circle_a in enumerate(all_circles):
+        for circle_b in all_circles[i + 1:]:
+            layer_a = getattr(circle_a, "layer", "")
+            layer_b = getattr(circle_b, "layer", "")
+
+            if layer_a == layer_b:
+                continue
+
+            center_distance = math.hypot(
+                float(circle_a.center[0]) - float(circle_b.center[0]),
+                float(circle_a.center[1]) - float(circle_b.center[1]),
+            )
+
+            radius_difference = abs(
+                float(circle_a.radius) - float(circle_b.radius)
+            )
+
+            if (
+                center_distance > duplicate_tolerance
+                or radius_difference > duplicate_tolerance
+            ):
+                continue
+
+            cross_layer_duplicate_number += 1
+
+            cx = (
+                float(circle_a.center[0]) +
+                float(circle_b.center[0])
+            ) / 2.0
+            cy = (
+                float(circle_a.center[1]) +
+                float(circle_b.center[1])
+            ) / 2.0
+
+            findings.append(Finding(
+                "SUGGESTION",
+                "HI023",
+                "Duplicate circular features across layers",
+                (
+                    "Two circular entities on different layers have "
+                    "nearly identical centers and radii. They may "
+                    "represent duplicated geometry."
+                ),
+                location=(cx, cy),
+                evidence=(
+                    f"layer_a={layer_a}; layer_b={layer_b}; "
+                    f"center_distance={center_distance:.8g}; "
+                    f"radius_difference={radius_difference:.8g}; "
+                    f"tolerance={duplicate_tolerance:.8g}"
+                ),
+                issue_id=f"HI023-{cross_layer_duplicate_number:04d}",
+                suggested_verification=(
+                    "Check whether the overlapping circular entities "
+                    "on different layers are intentional."
+                ),
+            ))
+
+    # HI024: Detect non-positive or invalid circle radii.
+    for circle in data.circles:
+        try:
+            radius = float(circle.radius)
+            center = tuple(float(value) for value in circle.center)
+
+            if not all(math.isfinite(value) for value in center):
+                continue
+
+            if not math.isfinite(radius) or radius <= 0:
+                findings.append(
+                    Finding(
+                        code="HI024",
+                        severity="WARNING",
+                        message=(
+                            "A circular feature has a non-positive or invalid radius. "
+                            "Please verify the circle geometry."
+                        ),
+                    )
+                )
+        except (TypeError, ValueError, AttributeError):
+            continue
+
+    # HI025: Detect nearby circular features with significantly different diameters.
+    diameter_difference_ratio = float(
+        settings.get("nearby_circle_diameter_ratio", 2.0)
+    )
+    nearby_distance_ratio = float(
+        settings.get("nearby_circle_distance_ratio", 3.0)
+    )
+
+    if (
+        not math.isfinite(diameter_difference_ratio)
+        or diameter_difference_ratio <= 1.0
+    ):
+        diameter_difference_ratio = 2.0
+
+    if (
+        not math.isfinite(nearby_distance_ratio)
+        or nearby_distance_ratio <= 0
+    ):
+        nearby_distance_ratio = 3.0
+
+    nearby_diameter_number = 0
+
+    for layer, circles in circles_by_layer.items():
+        if len(circles) < 2:
+            continue
+
+        for i, circle_a in enumerate(circles):
+            for circle_b in circles[i + 1:]:
+                radius_a = float(circle_a.radius)
+                radius_b = float(circle_b.radius)
+
+                smaller_radius = min(radius_a, radius_b)
+                larger_radius = max(radius_a, radius_b)
+
+                if smaller_radius <= 0:
+                    continue
+
+                diameter_ratio = larger_radius / smaller_radius
+
+                if diameter_ratio < diameter_difference_ratio:
+                    continue
+
+                center_distance = math.hypot(
+                    float(circle_a.center[0]) - float(circle_b.center[0]),
+                    float(circle_a.center[1]) - float(circle_b.center[1]),
+                )
+
+                nearby_limit = (
+                    (radius_a + radius_b) * nearby_distance_ratio
+                )
+
+                if center_distance > nearby_limit:
+                    continue
+
+                nearby_diameter_number += 1
+
+                midpoint = (
+                    (
+                        float(circle_a.center[0]) +
+                        float(circle_b.center[0])
+                    ) / 2.0,
+                    (
+                        float(circle_a.center[1]) +
+                        float(circle_b.center[1])
+                    ) / 2.0,
+                )
+
+                findings.append(Finding(
+                    "SUGGESTION",
+                    "HI025",
+                    "Nearby circular features have significantly different diameters",
+                    (
+                        f"Two nearby circular features on layer "
+                        f"'{layer}' have a diameter ratio of "
+                        f"{diameter_ratio:.3f}. Verify their dimensions "
+                        "and intended design."
+                    ),
+                    location=midpoint,
+                    evidence=(
+                        f"layer={layer}; diameter_ratio={diameter_ratio:.6g}; "
+                        f"center_distance={center_distance:.8g}"
+                    ),
+                    issue_id=f"HI025-{nearby_diameter_number:04d}",
+                    suggested_verification=(
+                        "Compare both circular feature diameters with "
+                        "the drawing dimensions and design requirements."
+                    ),
+                ))
+
+    # HI026: Detect circles whose circumference extends beyond the outline.
+    if len(closed_outlines) == 1:
+        outline = closed_outlines[0]
+
+        crossing_tolerance = float(
+            settings.get(
+                "circle_boundary_tolerance",
+                cfg.get("match_tolerance", 0.01)
+            )
+        )
+
+        if (
+            not math.isfinite(crossing_tolerance)
+            or crossing_tolerance < 0
+        ):
+            crossing_tolerance = 0.01
+
+        crossing_number = 0
+
+        for circle in getattr(data, "circles", ()):
+            if not _finite_circle(circle):
+                continue
+
+            cx = float(circle.center[0])
+            cy = float(circle.center[1])
+            radius = float(circle.radius)
+
+            if not point_inside_polygon((cx, cy), outline):
+                continue
+
+            distances = []
+
+            for index, first in enumerate(outline):
+                second = outline[(index + 1) % len(outline)]
+
+                dx = second[0] - first[0]
+                dy = second[1] - first[1]
+                length_squared = dx * dx + dy * dy
+
+                if length_squared <= 1e-18:
+                    continue
+
+                projection = (
+                    (cx - first[0]) * dx +
+                    (cy - first[1]) * dy
+                ) / length_squared
+
+                projection = max(0.0, min(1.0, projection))
+
+                closest_x = first[0] + projection * dx
+                closest_y = first[1] + projection * dy
+
+                distances.append(
+                    math.hypot(cx - closest_x, cy - closest_y)
+                )
+
+            if not distances:
+                continue
+
+            boundary_distance = min(distances)
+
+            if radius <= boundary_distance + crossing_tolerance:
+                continue
+
+            crossing_number += 1
+
+            findings.append(Finding(
+                "SUGGESTION",
+                "HI026",
+                "Circular feature extends beyond drawing outline",
+                (
+                    "A circular feature has its center inside the "
+                    "closed outline, but its circumference extends "
+                    "beyond the boundary. Verify its placement."
+                ),
+                location=(cx, cy),
+                evidence=(
+                    f"center=({cx:.8g}, {cy:.8g}); "
+                    f"radius={radius:.8g}; "
+                    f"boundary_distance={boundary_distance:.8g}; "
+                    f"crossing_tolerance={crossing_tolerance:.8g}"
+                ),
+                issue_id=f"HI026-{crossing_number:04d}",
+                suggested_verification=(
+                    "Check the complete circular feature against "
+                    "the drawing outline and required edge clearance."
+                ),
+            ))
+
     return findings
