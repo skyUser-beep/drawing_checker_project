@@ -101,6 +101,7 @@ export default function Run() {
         <Pill>{run.category}</Pill>
         <Pill tone="gray">{SOURCE_LABEL[run.source_type] || run.source_type}</Pill>
         {statePill}
+        <a className="btn sm" href={api.reportUrl(run.id)} download>Download PDF</a>
       </div>
 
       {run.source_type === "image" && run.validation.status !== "not_checked" && (

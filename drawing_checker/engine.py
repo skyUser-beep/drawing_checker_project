@@ -6,6 +6,10 @@ from .extractor import extract
 from .pdf_input import extract_pdf, extract_image, IMAGE_EXTS, OCRUnavailable
 from .converters import dwg_to_dxf
 from .rules import run_rules
+from .dimension_checks import run_dimension_checks
+from .tolerance_checks import run_tolerance_checks
+from .note_checks import run_note_checks
+from .revision import compare_revisions, resolve_previous, revision_features
 from .geometry import run_geometry
 from .history import HistoryDB, compare_history
 from .models import Finding
@@ -67,6 +71,7 @@ def verify(
     data=None,
     image_kind="drawing",
     confirmed_by=None,
+    previous=None,
 ):
     """Run drawing checks and return data, findings, and reference count."""
     cfg = cfg or load_config()
@@ -131,6 +136,11 @@ def verify(
         # geometry/rule checks above remain unchanged.
         findings += run_hole_pattern_intelligence(data, cfg)
         findings += run_tolerance_intelligence(data, cfg)
+        # Completeness of the dimensioning (overall size, radii, angles, chains, hole quantity/position).
+        findings += run_dimension_checks(data, cfg, category)
+    if data.source in ("dxf", "pdf"):      # these read drawing text, which CAD and text PDFs provide
+        findings += run_tolerance_checks(data, cfg, category)
+        findings += run_note_checks(data, cfg, category)
 
     # G025: dimension entities skipped during extraction
     if data.source == "dxf":
@@ -240,5 +250,10 @@ def verify(
     if db_path and data.source == "dxf":
         h, n_refs = compare_history(data, cfg, category, HistoryDB(db_path))
         findings += h
+    if previous is not None and data.source == "dxf":
+        from .history import HistoryDB as _HistoryDB
+        _label, old_features = resolve_previous(previous, cfg, _HistoryDB(db_path) if db_path else None)
+        findings += compare_revisions(old_features, revision_features(data), cfg)
+
     findings.sort(key=lambda f: ORDER[f.severity])
     return data, findings, n_refs

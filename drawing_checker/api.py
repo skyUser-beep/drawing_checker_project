@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -21,7 +22,9 @@ from .engine import SUPPORTED, load_config, verify
 from .extractor import extract
 from .history import HistoryDB
 from .models import Finding
+from .evaluation import acceptance_stats
 from .report import build_preview
+from .report_pdf import build_pdf
 from .review import STATUSES, ReviewStore
 
 DATA_DIR = os.environ.get("DC_DATA_DIR", "data")
@@ -111,8 +114,13 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
     @app.post("/api/check")
     async def check(file: UploadFile = File(...), category: str = Form("default"),
                     use_history: bool = Form(True),
-                    image_kind: str = Form("drawing")):
-        """Verify an uploaded drawing and store the run."""
+                    image_kind: str = Form("drawing"),
+                    previous: Optional[UploadFile] = File(None)):
+        """Verify an uploaded drawing and store the run.
+
+        ``previous`` is an optional earlier revision (DXF). When given, what changed between the two
+        revisions is added to the findings (REV codes).
+        """
         extension = os.path.splitext(file.filename or "")[1].lower()
         if extension not in SUPPORTED:
             raise HTTPException(400, f"Unsupported file type '{extension}'. Supported: {', '.join(SUPPORTED)}")
@@ -121,6 +129,13 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         if image_kind not in IMAGE_KINDS:
             raise HTTPException(400, f"Unknown image workflow '{image_kind}'.")
         name = os.path.basename(file.filename)       # never trust client-supplied directories
+        previous_path = None
+        if previous is not None and previous.filename:
+            if extension != ".dxf" or os.path.splitext(previous.filename)[1].lower() != ".dxf":
+                raise HTTPException(400, "Revision comparison needs two DXF files.")
+            previous_path = os.path.join(up_dir, "previous_" + os.path.basename(previous.filename))
+            with open(previous_path, "wb") as handle:
+                shutil.copyfileobj(previous.file, handle)
         path = os.path.join(up_dir, name)
         size = 0
         with open(path, "wb") as handle:
@@ -138,9 +153,13 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                 cfg,
                 hist_path if use_history else None,
                 image_kind=image_kind,
+                previous=previous_path,
             )
         except Exception as exc:
             raise HTTPException(400, str(exc))
+        finally:
+            if previous_path and os.path.isfile(previous_path):
+                os.remove(previous_path)           # only needed during the comparison
         store.apply_remembered(name, findings)
         source = path
         if data.source == "dxf" and data.dxf_path and data.dxf_path != path:      # DWG: keep converted DXF
@@ -293,6 +312,26 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             raise HTTPException(400, str(exc))
         run = store.get_run(run_id)
         return {"signoff": run["signoff"], "signed_at": run["signed_at"]}
+
+    @app.get("/api/runs/{run_id}/report.pdf")
+    def report_pdf(run_id: int):
+        """The current state of a run (including review decisions) as a PDF."""
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found")
+        path = cache_path(run_id)
+        info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        out = Path(pv_dir) / f"{run_id}.pdf"
+        build_pdf(str(out), title=run["filename"], category=run["category"], findings=run["findings"],
+                  preview=info.get("preview"), title_block=info.get("title_block"), units=info.get("units", ""),
+                  signoff=run["signoff"], source_type=info.get("source_type", ""))
+        stem = os.path.splitext(os.path.basename(run["filename"]))[0] or "drawing"
+        return FileResponse(out, media_type="application/pdf", filename=f"{stem}_report.pdf")
+
+    @app.get("/api/metrics/acceptance")
+    def acceptance():
+        """How often engineers kept each finding code (accepted or corrected) versus dismissed it."""
+        return acceptance_stats(os.path.join(data_dir, "reviews.db"))
 
     @app.get("/api/history")
     def history():

@@ -45,6 +45,48 @@ categories:
     require_heat_treatment: false
     min_edge_distance_factor: 0
 
+# ---- dimension and tolerance checks (D00x, T00x) ----
+angle_tolerance_degrees: 1.0     # edges within this angle of 0/90 degrees count as orthogonal (D003)
+max_tolerance_ratio: 0.5         # T002: tolerance >= 50% of the dimension is suspicious
+
+# ISO 2768-1 permissible deviations (+/-, mm) for linear dimensions, used by T004 for metric drawings.
+# These values were entered from the standard's table; VERIFY them against your copy before relying on T004.
+iso2768_linear:
+  ranges: [[0.5, 3], [3, 6], [6, 30], [30, 120], [120, 400], [400, 1000], [1000, 2000], [2000, 4000]]
+  f: [0.05, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, null]
+  m: [0.1, 0.1, 0.2, 0.3, 0.5, 0.8, 1.2, 2]
+  c: [0.2, 0.3, 0.5, 0.8, 1.2, 2, 3, 4]
+  v: [null, 0.5, 1, 1.5, 2.5, 4, 6, 8]
+
+# ---- manufacturing notes (M00x). EXAMPLES: replace with your company's requirements. ----
+manufacturing_notes:
+  by_category:
+    bracket:
+      - {name: "Deburr / edge break", code: M001, severity: SUGGESTION, regex: 'DEBURR|BREAK\s+(?:ALL\s+)?(?:SHARP\s+)?EDGES?|REMOVE\s+BURRS?'}
+    plate:
+      - {name: "Deburr / edge break", code: M001, severity: SUGGESTION, regex: 'DEBURR|BREAK\s+(?:ALL\s+)?(?:SHARP\s+)?EDGES?|REMOVE\s+BURRS?'}
+    shaft:
+      - {name: "Chamfer / edge break", code: M001, severity: SUGGESTION, regex: 'CHAMFER|BREAK\s+(?:ALL\s+)?(?:SHARP\s+)?EDGES?|DEBURR'}
+  conditional:
+    - when: '\bBEND(?:S|ING)?\b'
+      require: 'BEND\s+RADI|INSIDE\s+(?:BEND\s+)?R|\bIR\s*\d|\bR\s?\d'
+      code: M002
+      severity: WARNING
+      title: "Bend radius not specified"
+      message: "The drawing mentions bending but gives no bend radius."
+    - when: '\bWELD'
+      require: 'AWS|ISO\s*(?:2553|5817|9692)|\bWPS\b|WELD(?:ING)?\s+(?:SPEC|PROCEDURE|SYMBOL|PER|SIZE)'
+      code: M003
+      severity: WARNING
+      title: "Welding specification not stated"
+      message: "The drawing mentions welding but names no welding standard, procedure or symbol."
+    - when: '\bM\d+(?:\.\d+)?(?:\s*x\s*[\d.]+)?\b|\bUN[CF]\b'
+      require: '[-\s][123][AB]\b|\b[4-8][HGhge]\b|THREAD\s+CLASS'
+      code: M004
+      severity: SUGGESTION
+      title: "Thread class not stated"
+      message: "A thread is called out without a tolerance class (for example 6H, 6g or 2B)."
+
 history:
   top_k: 5
   min_refs: 3                 # minimum similar approved drawings required before flagging

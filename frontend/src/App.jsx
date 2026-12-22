@@ -3,12 +3,14 @@ import Home from "./pages/Home.jsx";
 import Runs from "./pages/Runs.jsx";
 import Run from "./pages/Run.jsx";
 import History from "./pages/History.jsx";
+import Quality from "./pages/Quality.jsx";
 import { Logo } from "./components/ui.jsx";
 
 const NAV = [
   ["/", "Verify", true],
   ["/runs", "Runs", false],
   ["/history", "Approved drawings", false],
+  ["/quality", "Quality", false],
 ];
 
 export default function App() {
@@ -35,6 +37,7 @@ export default function App() {
           <Route path="/runs" element={<Runs />} />
           <Route path="/runs/:id" element={<Run />} />
           <Route path="/history" element={<History />} />
+          <Route path="/quality" element={<Quality />} />
           <Route
             path="*"
             element={

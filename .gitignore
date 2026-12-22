@@ -5,3 +5,4 @@ reports/
 *.db
 .pytest_cache/
 frontend/node_modules/
+benchmarks/dxf_suite/

@@ -23,15 +23,18 @@ const json = (method, body) => ({
 
 export const api = {
   meta: () => request("/api/meta"),
-  check(file, category, useHistory, imageKind = "drawing") {
+  check(file, category, useHistory, imageKind = "drawing", previous = null) {
     const form = new FormData();
     form.append("file", file);
+    if (previous) form.append("previous", previous);
     form.append("category", category);
     form.append("use_history", String(useHistory));
     form.append("image_kind", imageKind);
     return request("/api/check", { method: "POST", body: form });
   },
   runs: () => request("/api/runs"),
+  acceptance: () => request("/api/metrics/acceptance"),
+  reportUrl: (id) => `/api/runs/${id}/report.pdf`,
   confirmDrawing: (id, engineer) =>
     request(`/api/runs/${id}/confirm-drawing`, json("POST", { engineer })),
   run: (id) => request(`/api/runs/${id}`),

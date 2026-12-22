@@ -8,12 +8,19 @@ from .sample import make_sample
 from .export import to_json, to_csv
 
 
-def _check_one(path, category, cfg, db, out_html, out_json=None, image_kind="drawing"):
-    """Verify one drawing and write its HTML and optional JSON reports."""
-    data, findings, n = verify(path, category, cfg, db, image_kind=image_kind)
+def _check_one(path, category, cfg, db, out_html, out_json=None, image_kind="drawing",
+               previous=None, out_pdf=None):
+    """Verify one drawing and write its HTML and optional JSON / PDF reports."""
+    data, findings, n = verify(path, category, cfg, db, image_kind=image_kind, previous=previous)
     write_report(out_html, path, data, findings, n, category)
     if out_json:
         to_json(out_json, data, findings, category)
+    if out_pdf:
+        from .report import build_preview
+        from .report_pdf import build_pdf
+        build_pdf(out_pdf, title=os.path.basename(path), category=category,
+                  findings=[f.to_dict() for f in findings], preview=build_preview(data, findings),
+                  title_block=data.title_block, units=data.units, source_type=data.source)
     return data, findings, n
 
 
@@ -35,6 +42,26 @@ def main(argv=None):
         default="drawing",
         help="route raster input to standard drawing or CAD inspection review",
     )
+    c.add_argument("--previous", default=None,
+                   help="earlier revision to compare with: a DXF file, or saved:<drawing id> (needs --db)")
+    c.add_argument("--pdf", default=None, help="also write the report as a PDF")
+
+    cmp_ = sub.add_parser("compare", help="list what changed between two revisions of a DXF drawing")
+    cmp_.add_argument("old"); cmp_.add_argument("new")
+    cmp_.add_argument("--category", default="default", help=cats)
+    cmp_.add_argument("--out", default=None, help="optional HTML report of the changes")
+    cmp_.add_argument("--json", default=None); cmp_.add_argument("--config", default=None)
+
+    sr = sub.add_parser("save-revision", help="store a drawing's revision in the history DB for later comparison")
+    sr.add_argument("file"); sr.add_argument("--id", required=True)
+    sr.add_argument("--db", default="history.db"); sr.add_argument("--config", default=None)
+
+    ev = sub.add_parser("evaluate", help="precision / recall of the checks on a labelled DXF suite")
+    ev.add_argument("suite", help="folder with cases.json (see scripts/make_dxf_suite.py)")
+    ev.add_argument("--json", default=None); ev.add_argument("--config", default=None)
+
+    ac = sub.add_parser("acceptance", help="how often engineers accepted each finding code (from the review DB)")
+    ac.add_argument("--reviews-db", default="data/reviews.db")
 
     b = sub.add_parser("batch", help="verify every drawing in a folder")
     b.add_argument("folder"); b.add_argument("--category", default="default", help=cats)
@@ -100,10 +127,63 @@ def main(argv=None):
                 args.out,
                 args.json,
                 image_kind=args.image_kind,
+                previous=args.previous,
+                out_pdf=args.pdf,
             )
             for i, f in enumerate(findings, 1):
                 print(f"#{i} [{f.severity}] {f.code} {f.title}: {f.message}")
             print(f"\nReport: {args.out}  ({len(findings)} findings)")
+            if args.pdf:
+                print(f"PDF:    {args.pdf}")
+
+        elif args.cmd == "compare":
+            from .revision import compare_revisions, features_from_path, revision_features
+            cfg = load_config(args.config)
+            old, new_data = features_from_path(args.old, cfg), extract(args.new, cfg["outline_layers"])
+            findings = compare_revisions(old, revision_features(new_data), cfg)
+            for i, f in enumerate(findings, 1):
+                print(f"#{i} [{f.severity}] {f.code} {f.title}: {f.message}")
+            if args.out:
+                write_report(args.out, args.new, new_data, findings, 0, args.category)
+                print(f"\nReport: {args.out}")
+            if args.json:
+                to_json(args.json, new_data, findings, args.category)
+
+        elif args.cmd == "save-revision":
+            from .revision import revision_features
+            cfg = load_config(args.config)
+            features = revision_features(extract(args.file, cfg["outline_layers"]))
+            revision = features["title_block"].get("revision") or "unlabelled"
+            HistoryDB(args.db).save_revision(args.id, revision, features)
+            print(f"Saved revision '{revision}' of {args.id} in {args.db}")
+
+        elif args.cmd == "evaluate":
+            from .evaluation import evaluate_suite
+            rows, summary = evaluate_suite(args.suite, load_config(args.config))
+            for r in rows:
+                print(("OK   " if r["ok"] else "FAIL ") + f"{r['file']:38s} expected={r['expected']} got={r['got']}")
+            pct = lambda v: "n/a" if v is None else f"{v:.0%}"
+            print(f"\n{summary['cases_correct']}/{summary['cases']} cases exactly right | precision "
+                  f"{pct(summary['precision'])} | recall {pct(summary['recall'])} | false-positive rate on clean "
+                  f"drawings {pct(summary['clean_false_positive_rate'])}")
+            if summary["synthetic"]:
+                print("NOTE: this suite is synthetic. It shows the checks work; it does not measure accuracy on "
+                      "your real drawings.")
+            if args.json:
+                import json
+                with open(args.json, "w", encoding="utf-8") as handle:
+                    json.dump({"summary": summary, "cases": rows}, handle, indent=2)
+
+        elif args.cmd == "acceptance":
+            from .evaluation import acceptance_stats
+            rows = acceptance_stats(args.reviews_db)
+            if not rows:
+                print("No reviewed findings yet.")
+            for r in rows:
+                rate = "n/a" if r["acceptance_rate"] is None else f"{r['acceptance_rate']:.0%}"
+                print(f"{r['code']:7s} reviewed={r['reviewed']:3d}  accepted+corrected="
+                      f"{r['accepted'] + r['corrected']:3d}  rejected+N/A={r['rejected'] + r['not_applicable']:3d}"
+                      f"  acceptance={rate}")
 
         elif args.cmd == "batch":
             cfg = load_config(args.config)

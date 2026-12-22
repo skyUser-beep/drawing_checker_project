@@ -21,6 +21,7 @@ export default function Home() {
   const [file, setFile] = useState(null);
   const [category, setCategory] = useState("default");
   const [imageKind, setImageKind] = useState("drawing");
+  const [previous, setPrevious] = useState(null);
   const [useHistory, setUseHistory] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -46,7 +47,7 @@ export default function Home() {
     setBusy(true);
     setError("");
     try {
-      const { id } = await api.check(file, category, useHistory, imageKind);
+      const { id } = await api.check(file, category, useHistory, imageKind, previous);
       navigate(`/runs/${id}`);
     } catch (e) {
       setError(e.message);
@@ -93,6 +94,11 @@ export default function Home() {
           <option value="drawing">2D engineering drawing</option>
           <option value="cad_inspection">3D CAD inspection (separate manual review)</option>
         </select>
+
+        <label className="hint" htmlFor="previous-revision">Previous revision (optional, DXF only)</label>
+        <input id="previous-revision" type="file" accept=".dxf"
+               onChange={(e) => setPrevious(e.target.files[0] || null)} />
+        <div className="hint">Adds what changed since that revision: dimensions, holes, notes, title block.</div>
 
         <h3>Part category</h3>
         <div className="cats">
