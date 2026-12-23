@@ -67,7 +67,7 @@ def _cap(findings, limit, code, noun):
     return findings[:limit] + [summary]
 
 
-# --------------------------------------------------------------------------- D001
+#  D001
 def check_overall_size(data, cfg):
     """D001: the outline's overall length or height is not dimensioned."""
     if not data.bbox or not data.dims:
@@ -92,7 +92,7 @@ def check_overall_size(data, cfg):
     return out
 
 
-# --------------------------------------------------------------------------- D002
+#  D002
 def check_arc_radii(data, cfg):
     """D002: an outline arc has no radius or diameter dimension and no general radius note."""
     arcs = [a for a in data.arcs if a.layer.upper() in _outline_layers(cfg)]
@@ -117,7 +117,7 @@ def check_arc_radii(data, cfg):
     return _cap(out, 5, "D002", "undimensioned arcs")
 
 
-# --------------------------------------------------------------------------- D003
+#  D003
 def _segments(data, cfg):
     """Straight outline segments from LINE and polyline entities."""
     layers = _outline_layers(cfg)
@@ -173,7 +173,7 @@ def check_angled_edges(data, cfg):
     return _cap(out, 5, "D003", "angled edges")
 
 
-# --------------------------------------------------------------------------- D004
+#  D004
 def check_dimension_chains(data, cfg):
     """D004: displayed chain dimensions do not add up to the displayed overall dimension."""
     tol = float(cfg.get("match_tolerance", 0.01))
@@ -219,7 +219,7 @@ def check_dimension_chains(data, cfg):
     return out
 
 
-# --------------------------------------------------------------------------- D005
+#  D005
 def check_hole_quantities(data, cfg):
     """D005: a '4X Ø10' style callout disagrees with the number of such holes drawn."""
     texts = [t.text for t in data.texts] + [x for d in data.dims for x in (d.text_override, d.display_text) if x]
@@ -244,7 +244,7 @@ def check_hole_quantities(data, cfg):
     return out
 
 
-# --------------------------------------------------------------------------- D006
+#  D006
 def check_hole_positions(data, cfg):
     """D006: a hole centre is not fixed in X and/or Y by any dimension."""
     if not data.circles or not data.dims:

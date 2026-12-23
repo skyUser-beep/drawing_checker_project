@@ -1881,6 +1881,173 @@ def run_hole_pattern_intelligence(data, cfg) -> list[Finding]:
                 ),
             ))
 
+    # HI028: Detect circular features with unusually large
+    # center spacing relative to their diameters.
+    diameter_spacing_ratio = float(
+        settings.get("circle_spacing_to_diameter_ratio", 10.0)
+    )
+
+    if (
+        not math.isfinite(diameter_spacing_ratio)
+        or diameter_spacing_ratio <= 1.0
+    ):
+        diameter_spacing_ratio = 10.0
+
+    large_diameter_spacing_number = 0
+
+    for layer, circles in circles_by_layer.items():
+        if len(circles) < 2:
+            continue
+
+        for i, circle_a in enumerate(circles):
+            for circle_b in circles[i + 1:]:
+                radius_a = float(circle_a.radius)
+                radius_b = float(circle_b.radius)
+
+                if radius_a <= 0 or radius_b <= 0:
+                    continue
+
+                center_distance = math.hypot(
+                    float(circle_a.center[0]) - float(circle_b.center[0]),
+                    float(circle_a.center[1]) - float(circle_b.center[1]),
+                )
+
+                average_diameter = radius_a + radius_b
+
+                if average_diameter <= 0:
+                    continue
+
+                spacing_ratio = center_distance / average_diameter
+
+                if spacing_ratio <= diameter_spacing_ratio:
+                    continue
+
+                large_diameter_spacing_number += 1
+
+                cx = (
+                    float(circle_a.center[0]) +
+                    float(circle_b.center[0])
+                ) / 2.0
+                cy = (
+                    float(circle_a.center[1]) +
+                    float(circle_b.center[1])
+                ) / 2.0
+
+                findings.append(Finding(
+                    "SUGGESTION",
+                    "HI028",
+                    "Circular features have large relative spacing",
+                    (
+                        f"Two circular features on layer '{layer}' "
+                        "have a center distance that is large compared "
+                        "with their average diameter. Verify their placement."
+                    ),
+                    location=(cx, cy),
+                    evidence=(
+                        f"layer={layer}; "
+                        f"center_distance={center_distance:.8g}; "
+                        f"average_diameter={average_diameter:.8g}; "
+                        f"spacing_ratio={spacing_ratio:.8g}; "
+                        f"limit={diameter_spacing_ratio:.8g}"
+                    ),
+                    issue_id=(
+                        f"HI028-{large_diameter_spacing_number:04d}"
+                    ),
+                    suggested_verification=(
+                        "Review the spacing between the circular features "
+                        "against the intended drawing layout."
+                    ),
+                ))
+
+    # HI027: Detect concentric circular features across different layers.
+    cross_layer_center_tolerance = float(
+        settings.get(
+            "concentric_center_tolerance",
+            cfg.get("match_tolerance", 0.01)
+        )
+    )
+
+    cross_layer_diameter_tolerance = float(
+        settings.get(
+            "concentric_diameter_tolerance",
+            settings.get("diameter_tolerance", 0.01)
+        )
+    )
+
+    if (
+        not math.isfinite(cross_layer_center_tolerance)
+        or cross_layer_center_tolerance < 0
+    ):
+        cross_layer_center_tolerance = 0.01
+
+    if (
+        not math.isfinite(cross_layer_diameter_tolerance)
+        or cross_layer_diameter_tolerance < 0
+    ):
+        cross_layer_diameter_tolerance = 0.01
+
+    cross_layer_concentric_number = 0
+
+    for index, circle_a in enumerate(all_circles):
+        for circle_b in all_circles[index + 1:]:
+            layer_a = str(getattr(circle_a, "layer", ""))
+            layer_b = str(getattr(circle_b, "layer", ""))
+
+            if layer_a == layer_b:
+                continue
+
+            center_distance = math.hypot(
+                float(circle_a.center[0]) - float(circle_b.center[0]),
+                float(circle_a.center[1]) - float(circle_b.center[1])
+            )
+
+            diameter_a = 2.0 * float(circle_a.radius)
+            diameter_b = 2.0 * float(circle_b.radius)
+
+            diameter_difference = abs(diameter_a - diameter_b)
+
+            if center_distance > cross_layer_center_tolerance:
+                continue
+
+            # Equal diameters are handled by HI023.
+            if diameter_difference <= cross_layer_diameter_tolerance:
+                continue
+
+            cross_layer_concentric_number += 1
+
+            cx = (
+                float(circle_a.center[0]) +
+                float(circle_b.center[0])
+            ) / 2.0
+
+            cy = (
+                float(circle_a.center[1]) +
+                float(circle_b.center[1])
+            ) / 2.0
+
+            findings.append(Finding(
+                "SUGGESTION",
+                "HI027",
+                "Concentric circular features across different layers",
+                (
+                    "Two circular entities on different layers have "
+                    "approximately the same center but different "
+                    "diameters. Verify whether they represent an "
+                    "intentional stepped or concentric feature."
+                ),
+                location=(cx, cy),
+                evidence=(
+                    f"layer_a={layer_a}; layer_b={layer_b}; "
+                    f"diameters=({diameter_a:.8g}, {diameter_b:.8g}); "
+                    f"center_distance={center_distance:.8g}"
+                ),
+                issue_id=f"HI027-{cross_layer_concentric_number:04d}",
+                suggested_verification=(
+                    "Check the drawing dimensions and section view "
+                    "to confirm the intended concentric geometry."
+                ),
+            ))
+
     # HI024: Detect non-positive or invalid circle radii.
     for circle in data.circles:
         try:
@@ -1893,11 +2060,21 @@ def run_hole_pattern_intelligence(data, cfg) -> list[Finding]:
             if not math.isfinite(radius) or radius <= 0:
                 findings.append(
                     Finding(
-                        code="HI024",
-                        severity="WARNING",
-                        message=(
-                            "A circular feature has a non-positive or invalid radius. "
-                            "Please verify the circle geometry."
+                        "WARNING",
+                        "HI024",
+                        "Invalid circular feature radius",
+                        (
+                            "A circular feature has a non-positive or "
+                            "invalid radius. Please verify the circle geometry."
+                        ),
+                        location=(
+                            float(circle.center[0]),
+                            float(circle.center[1])
+                        ),
+                        evidence=f"radius={radius!r}",
+                        issue_id="HI024",
+                        suggested_verification=(
+                            "Check the circle radius in the original CAD drawing."
                         ),
                     )
                 )
@@ -2081,5 +2258,159 @@ def run_hole_pattern_intelligence(data, cfg) -> list[Finding]:
                     "the drawing outline and required edge clearance."
                 ),
             ))
+
+    # HI029: Detect invalid circular feature center coordinates.
+    invalid_center_number = 0
+
+    for circle in data.circles:
+        try:
+            raw_center = getattr(circle, "center", None)
+
+            if raw_center is None:
+                center = ()
+            else:
+                center = tuple(float(value) for value in raw_center)
+
+            if (
+                len(center) != 2
+                or not all(math.isfinite(value) for value in center)
+            ):
+                invalid_center_number += 1
+
+                findings.append(
+                    Finding(
+                        "WARNING",
+                        "HI029",
+                        "Invalid circular feature center coordinates",
+                        (
+                            "A circular feature has missing, malformed, "
+                            "or non-finite center coordinates. "
+                            "Please verify its geometry."
+                        ),
+                        evidence=f"center={raw_center!r}",
+                        issue_id=(
+                            f"HI029-{invalid_center_number:04d}"
+                        ),
+                        suggested_verification=(
+                            "Check the circle center coordinates "
+                            "in the original CAD drawing."
+                        ),
+                    )
+                )
+
+        except (TypeError, ValueError, AttributeError):
+            invalid_center_number += 1
+
+            findings.append(
+                Finding(
+                    "WARNING",
+                    "HI029",
+                    "Invalid circular feature center coordinates",
+                    (
+                        "A circular feature has center coordinates "
+                        "that cannot be interpreted as numeric values."
+                    ),
+                    evidence=(
+                        f"center={getattr(circle, 'center', None)!r}"
+                    ),
+                    issue_id=(
+                        f"HI029-{invalid_center_number:04d}"
+                    ),
+                    suggested_verification=(
+                        "Check the circle center coordinates "
+                        "in the original CAD drawing."
+                    ),
+                )
+            )
+
+    # HI030: Detect uneven angular spacing in circular patterns.
+    angular_spacing_tolerance = float(
+        settings.get("angular_spacing_tolerance_degrees", 5.0)
+    )
+
+    if angular_spacing_tolerance >= 0:
+        angular_pattern_number = 0
+
+        for group in groups:
+            circles = group["circles"]
+
+            if len(circles) < 3:
+                continue
+
+            centers = [
+                (float(circle.center[0]), float(circle.center[1]))
+                for circle in circles
+            ]
+
+            fitted = _fit_circle_to_centers(centers)
+
+            if fitted is None:
+                continue
+
+            center_x, center_y, pitch_radius, deviation = fitted
+
+            if (
+                pitch_radius <= 1e-9
+                or deviation > pattern_circle_tolerance
+            ):
+                continue
+
+            angles = sorted(
+                math.degrees(
+                    math.atan2(y - center_y, x - center_x)
+                ) % 360.0
+                for x, y in centers
+            )
+
+            angular_gaps = [
+                angles[index + 1] - angles[index]
+                for index in range(len(angles) - 1)
+            ]
+
+            angular_gaps.append(
+                360.0 - angles[-1] + angles[0]
+            )
+
+            ideal_gap = 360.0 / len(angles)
+
+            maximum_deviation = max(
+                abs(gap - ideal_gap)
+                for gap in angular_gaps
+            )
+
+            if maximum_deviation <= angular_spacing_tolerance:
+                continue
+
+            angular_pattern_number += 1
+
+            findings.append(
+                Finding(
+                    "SUGGESTION",
+                    "HI030",
+                    "Uneven angular spacing in circular pattern",
+                    (
+                        f"Circular features on layer '{group['layer']}' "
+                        "appear to lie on a common pitch circle, but "
+                        "their angular spacing is not approximately equal. "
+                        "Verify the intended angular dimensions."
+                    ),
+                    location=(center_x, center_y),
+                    evidence=(
+                        f"feature_count={len(circles)}; "
+                        f"ideal_gap={ideal_gap:.4f} degrees; "
+                        f"actual_gaps="
+                        f"{[round(gap, 4) for gap in angular_gaps]}; "
+                        f"maximum_deviation="
+                        f"{maximum_deviation:.4f} degrees"
+                    ),
+                    issue_id=(
+                        f"HI030-{angular_pattern_number:04d}"
+                    ),
+                    suggested_verification=(
+                        "Compare the angular positions of the circular "
+                        "features with the original drawing dimensions."
+                    ),
+                )
+            )
 
     return findings
