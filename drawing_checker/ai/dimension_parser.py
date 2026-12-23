@@ -1,6 +1,7 @@
 """Parse dimension candidates and units from extracted drawing text."""
 
 import dataclasses
+import math
 import re
 
 from ..models import DimensionPrediction
@@ -125,7 +126,66 @@ def parse_dimensions(texts, default_unit=None):
                     ),
                 )
             )
-    return _flag_possible_diameter_misreads(predictions)
+    return _deduplicate_dimension_predictions(
+        _flag_possible_diameter_misreads(predictions)
+    )
+
+
+def _deduplicate_dimension_predictions(predictions):
+    """Remove duplicate OCR reads of the same dimension at the same image location.
+
+    Identical values at different locations are retained because a drawing may
+    legitimately repeat the same dimension on multiple views. When OCR produces
+    overlapping boxes, keep the candidate with the highest confidence.
+    """
+    unique = []
+
+    def _confidence(candidate):
+        return candidate.confidence if candidate.confidence is not None else -1.0
+
+    def _same_read(first, second):
+        if (
+            first.dtype != second.dtype
+            or first.unit != second.unit
+            or round(first.value, 6) != round(second.value, 6)
+            or (
+                round(first.tolerance, 6) if first.tolerance is not None else None
+            ) != (
+                round(second.tolerance, 6) if second.tolerance is not None else None
+            )
+        ):
+            return False
+
+        if first.bbox and second.bbox:
+            ax0, ay0, ax1, ay1 = first.bbox
+            bx0, by0, bx1, by1 = second.bbox
+            intersection_width = max(0.0, min(ax1, bx1) - max(ax0, bx0))
+            intersection_height = max(0.0, min(ay1, by1) - max(ay0, by0))
+            intersection = intersection_width * intersection_height
+            area_a = max(0.0, ax1 - ax0) * max(0.0, ay1 - ay0)
+            area_b = max(0.0, bx1 - bx0) * max(0.0, by1 - by0)
+            smaller_area = min(area_a, area_b)
+            return smaller_area > 0 and intersection / smaller_area >= 0.70
+
+        # Without OCR boxes, only merge virtually identical text positions.
+        return (
+            math.hypot(
+                first.location[0] - second.location[0],
+                first.location[1] - second.location[1],
+            ) <= 2.0
+        )
+
+    for candidate in predictions:
+        duplicate_index = next(
+            (i for i, existing in enumerate(unique) if _same_read(existing, candidate)),
+            None,
+        )
+        if duplicate_index is None:
+            unique.append(candidate)
+        elif _confidence(candidate) > _confidence(unique[duplicate_index]):
+            unique[duplicate_index] = candidate
+
+    return unique
 
 
 _LEADING_DOT_DIAMETER = re.compile(r"(?:Ø|⌀|φ)\s*\.\d", re.IGNORECASE)

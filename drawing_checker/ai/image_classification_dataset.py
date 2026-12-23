@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 CLASS_NAMES = ("engineering", "not_engineering")
-IMAGE_EXTENSIONS = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
+IMAGE_EXTENSIONS = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
 SPLIT_NAMES = ("train", "validation", "test")
 MIN_GROUPS_PER_CLASS = len(SPLIT_NAMES)
 LOW_RESOLUTION_SIDE = 128
