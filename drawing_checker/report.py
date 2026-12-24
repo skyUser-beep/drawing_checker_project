@@ -353,9 +353,12 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
         )
         ocr_section = f"""
         <div class="card">
-            <h2>OCR Extracted Text</h2>
+            <h2>Image analysis</h2>
             {validation_section}
-            <ul>{ocr_rows}</ul>
+            <details class="ocr-raw">
+                <summary>Show raw OCR text ({len(data.texts)} extracted items)</summary>
+                <ul>{ocr_rows}</ul>
+            </details>
             <h3>Dimension candidates</h3>
             <div class="scroll-x"><table><thead><tr><th>Value</th><th>Unit</th>
             <th>Type</th><th>OCR confidence</th><th>Nearby line</th></tr></thead><tbody>{dimension_rows}</tbody></table></div>
@@ -370,7 +373,24 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
     # Static and interactive reports share finding cards; only persisted web
     # runs include review action buttons.
     cards = []
+    dimension_group_open = False
     for i, f in enumerate(findings):
+        is_ai_dimension = (
+            f.code == "AI001"
+            and data.source == "image"
+            and f.severity == "SUGGESTION"
+        )
+        if is_ai_dimension and not dimension_group_open:
+            cards.append(
+                "<section class='dimension-review-group'>"
+                "<h3>AI dimension candidates</h3>"
+                "<p class='hint'>Each candidate needs individual verification. "
+                "OCR readings are not confirmed engineering dimensions.</p>"
+            )
+            dimension_group_open = True
+        elif not is_ai_dimension and dimension_group_open:
+            cards.append("</section>")
+            dimension_group_open = False
         ev = f"<div class='ev'>{esc(f.evidence)}</div>" if f.evidence else ""
         reviewer_note = (
             f"<div class='ev review-note'>Reviewer correction: {esc(f.note)}</div>"
@@ -395,6 +415,8 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
             f"<header><span class='pill {SEV_CLASS[f.severity]}'>{f.severity}</span><span class='pill gray'>{esc(f.code)}</span>"
             f"<h4>{esc(f.title)}</h4><span class='pill gray stp'>{STATUS_LABEL[f.status]}</span></header>"
             f"<p>{esc(f.message)}</p>{ev}{conf}{guidance}{reviewer_note}{seg}</article>")
+    if dimension_group_open:
+        cards.append("</section>")
     if not cards:
         cards.append("<div class='card empty'>No issues found. Nice work.</div>")
 

@@ -109,6 +109,60 @@ td{padding:12px;border-bottom:1px solid var(--line)}tr:last-child td{border-bott
 opacity:0;transition:.25s;z-index:60;font-weight:600;max-width:90vw}.toast.on{opacity:1;transform:translateX(-50%)}.toast.err{background:var(--err)}
 .errbox{max-width:620px;margin:60px auto;text-align:center}.errbox .big{font-size:46px}
 @media(max-width:640px){.brand .bt{display:none}.topbar .in{gap:12px}.stats{grid-template-columns:1fr 1fr}.wrap{padding:20px 14px 60px}h1{font-size:24px}.nav a{padding:6px 10px}}
+
+/* Collapsible OCR text panel */
+.ocr-raw{
+    margin:14px 0;
+    padding:12px 14px;
+    border:1px solid var(--line);
+    border-radius:10px;
+    background:var(--bg);
+}
+.ocr-raw summary{
+    cursor:pointer;
+    font-weight:600;
+    color:var(--brand);
+    line-height:1.5;
+}
+.ocr-raw summary:hover{
+    text-decoration:underline;
+}
+.ocr-raw ul{
+    max-height:280px;
+    overflow:auto;
+    margin:12px 0 0;
+    padding-left:22px;
+}
+.ocr-raw li{
+    padding:3px 0;
+    overflow-wrap:anywhere;
+}
+
+
+/* AI dimension candidate review group */
+.dimension-review-group{
+    margin:16px 0;
+    padding:14px;
+    border:1px solid var(--line);
+    border-radius:12px;
+    background:var(--bg);
+}
+.dimension-review-group>h3{
+    margin:0 0 6px;
+    font-size:16px;
+}
+.dimension-review-group>.hint{
+    margin:0 0 12px;
+    line-height:1.5;
+}
+.dimension-review-group>.fnd{
+    margin:10px 0;
+    background:var(--card);
+}
+.dimension-review-group>.fnd:last-child{
+    margin-bottom:0;
+}
+
 @media print{.topbar,.seg,.tabs,.signbox,.pv-bar .btn{display:none!important}.layout{grid-template-columns:1fr}.sticky{position:static}.vp{max-height:none}}
 """
 

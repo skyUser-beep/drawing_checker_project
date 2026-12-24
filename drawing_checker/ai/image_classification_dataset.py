@@ -35,7 +35,7 @@ def _read_groups(root, images):
         )
 
     groups = {}
-    with groups_path.open(encoding="utf-8", newline="") as stream:
+    with groups_path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         if not {"image", "group"}.issubset(reader.fieldnames or ()):
             raise ValueError("groups.csv must contain image and group columns.")
@@ -324,7 +324,7 @@ def summarize_dataset(root, review_root=None):
         groups = {}
         if not groups_path.is_file():
             return groups, sorted(expected_images), []
-        with groups_path.open(encoding="utf-8", newline="") as stream:
+        with groups_path.open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.DictReader(stream)
             if not set(required_columns).issubset(reader.fieldnames or ()):
                 return groups, sorted(expected_images), [

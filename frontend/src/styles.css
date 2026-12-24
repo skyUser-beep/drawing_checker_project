@@ -123,3 +123,29 @@ opacity:0;transition:.25s;z-index:60;font-weight:600;max-width:90vw}.toast.on{op
 .danger:hover{color:var(--err);border-color:var(--err)}
 .hform{display:grid;grid-template-columns:2fr 1.2fr 1fr;gap:10px;align-items:end}
 @media(max-width:760px){.hform{grid-template-columns:1fr}.ocr-list{columns:1}}
+
+/* AI dimension review grouping */
+.dimension-review-group{
+  border:1px solid var(--line);
+  border-radius:14px;
+  padding:16px;
+  margin:16px 0;
+  background:var(--card);
+}
+.dimension-review-group h3{margin:0;font-size:16px}
+.dimension-review-group>.hint{margin:6px 0 14px}
+
+/* Collapsible OCR text */
+.ocr-raw{
+  border:1px solid var(--line);
+  border-radius:10px;
+  padding:12px 14px;
+  margin-bottom:18px;
+}
+.ocr-raw summary{
+  cursor:pointer;
+  font-weight:600;
+  color:var(--brand);
+}
+.ocr-raw[open] summary{margin-bottom:12px}
+

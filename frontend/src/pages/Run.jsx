@@ -36,6 +36,27 @@ export default function Run() {
       filter === "all" || (filter === "open" ? f.status === "open" : f.severity === filter));
   }, [run, filter]);
 
+  const findingGroups = useMemo(() => {
+    const groups = [];
+    let dimensionGroup = null;
+
+    for (const item of visible) {
+      const [finding] = item;
+
+      if (finding.code === "AI001") {
+        if (!dimensionGroup) {
+          dimensionGroup = { type: "dimensions", items: [] };
+          groups.push(dimensionGroup);
+        }
+        dimensionGroup.items.push(item);
+      } else {
+        groups.push({ type: "single", item });
+      }
+    }
+
+    return groups;
+  }, [visible]);
+
   async function setStatus(index, status, note) {
     try {
       const { finding, counts } = await api.setStatus(run.id, index, status, note);
@@ -129,9 +150,22 @@ export default function Run() {
             ))}
           </div>
           {run.findings.length === 0 && <div className="card empty">No issues found. Nice work.</div>}
-          {visible.map(([finding, index]) => (
-            <FindingCard key={index} finding={finding} index={index} selected={selected === index}
-                         onSelect={setSelected} onStatus={setStatus} />
+          {findingGroups.map((group, groupIndex) => (
+            group.type === "dimensions" ? (
+              <section className="dimension-review-group" key={`dimensions-${groupIndex}`}>
+                <h3>AI dimension candidates</h3>
+                <p className="hint">
+                  Review each detected candidate individually. OCR readings are not confirmed dimensions.
+                </p>
+                {group.items.map(([finding, index]) => (
+                  <FindingCard key={index} finding={finding} index={index} selected={selected === index}
+                               onSelect={setSelected} onStatus={setStatus} />
+                ))}
+              </section>
+            ) : (
+              <FindingCard key={group.item[1]} finding={group.item[0]} index={group.item[1]}
+                           selected={selected === group.item[1]} onSelect={setSelected} onStatus={setStatus} />
+            )
           ))}
           {run.findings.length > 0 && visible.length === 0 && <div className="card empty">Nothing in this filter.</div>}
 
@@ -174,10 +208,12 @@ export default function Run() {
 
       {info && !isCadInspection && !imageBlocked && (
         <div className="card" style={{ marginTop: 18 }}>
-          <h2>OCR extracted text</h2>
-          {info.ocr_text.length === 0 ? <div className="hint">No text detected in image.</div> : (
-            <ul className="ocr-list">{info.ocr_text.map((t, i) => <li key={i}>{t.text}</li>)}</ul>
-          )}
+          <details className="ocr-raw">
+            <summary>OCR extracted text ({info.ocr_text.length} items)</summary>
+            {info.ocr_text.length === 0 ? <div className="hint">No text detected in image.</div> : (
+              <ul className="ocr-list">{info.ocr_text.map((t, i) => <li key={i}>{t.text}</li>)}</ul>
+            )}
+          </details>
           <h3>Dimension candidates</h3>
           {info.dimensions.length === 0 ? <div className="hint">No dimension-like values detected.</div> : (
             <div className="scroll-x">
