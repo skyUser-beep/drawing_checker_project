@@ -1,4 +1,4 @@
-"""Run local Tesseract OCR and retain text positions and confidence.
+﻿"""Run local Tesseract OCR and retain text positions and confidence.
 
 Engineering drawings mix tiny italic numbers, symbols and long lines, so a single OCR setting
 cannot read every drawing. ``recognize_text`` therefore runs several complementary passes
@@ -36,9 +36,9 @@ DEFAULT_PASSES = (
 _MIN_WORD_CONFIDENCE = 25.0
 
 # Tesseract often reads the diameter symbol as one of these glyphs before a number.
-_DIAMETER_MISREAD = re.compile(r"(?<![\w.])[@©®Θθ⊘∅](?=\s?\.?\d)")
+_DIAMETER_MISREAD = re.compile(r"(?<![\w.])[@Â©Â®Î˜Î¸âŠ˜âˆ…](?=\s?\.?\d)")
 # "05.90" is not a number anyone writes: a leading 0 glued to a non-zero digit and a decimal point
-# is the diameter symbol (Ø) misread as zero.
+# is the diameter symbol (Ã˜) misread as zero.
 _ZERO_FOR_DIAMETER = re.compile(r"(?<![\w.])0(?=[1-9]\d*\.\d)")
 # "B.406": a letter glued to a decimal point is the diameter symbol, not a part code.
 _B_FOR_DIAMETER = re.compile(r"(?<![\w.])B(?=\.\d)")
@@ -72,8 +72,8 @@ def _tesseract():
 
 def normalize_ocr_text(text):
     """Repair systematic OCR misreads without changing real content."""
-    text = _ZERO_FOR_DIAMETER.sub("Ø", _DIAMETER_MISREAD.sub("Ø", text))
-    text = _DASH_FOR_POINT.sub(".", _B_FOR_DIAMETER.sub("Ø", text))
+    text = _ZERO_FOR_DIAMETER.sub("Ã˜", _DIAMETER_MISREAD.sub("Ã˜", text))
+    text = _DASH_FOR_POINT.sub(".", _B_FOR_DIAMETER.sub("Ã˜", text))
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
@@ -127,7 +127,7 @@ def _recognize_single(image, min_side, max_side):
     recognized = []
     for line in lines.values():
         words = sorted(line["words"])
-        text = " ".join(word for _, word in words).strip()
+        text = normalize_ocr_text(" ".join(word for _, word in words))
         if text:
             confidence = sum(line["confidences"]) / len(line["confidences"]) / 100
             recognized.append(
@@ -254,3 +254,4 @@ def recognize_text(image, min_side=2000, max_side=8000, strategy=None):
     if mode == "on" or (mode == "auto" and min(image.size) <= 500):
         collected.append(recognize_regions(image, pytesseract, output))
     return _build_lines(_merge_words(collected))
+

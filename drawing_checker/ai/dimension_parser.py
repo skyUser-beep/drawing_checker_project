@@ -10,7 +10,7 @@ REVIEW_CONFIDENCE = 0.65
 _VALUE = r"(?:\d+(?:\.\d*)?|\.\d+)"
 _DIMENSION = re.compile(
     rf"(?<![A-Za-z0-9.])"
-    rf"(?P<marker>Ø|⌀|%%c|DIA\.?|φ|R|RAD\.?)?\s*"
+    rf"(?P<marker>Ã˜|Ø|⌀|%%c|DIA\.?|φ|R|RAD\.?)?\s*"
     rf"(?P<value>{_VALUE})"
     rf"(?:\s*(?P<tolerance>(?:(?:±|\+/-)\s*{_VALUE}|[+-]\s*{_VALUE}(?:\s*[+-]\s*{_VALUE})?)))?"
     rf"\s*(?P<angle>°|DEG(?:REES)?)?"
@@ -85,7 +85,7 @@ def parse_dimensions(texts, default_unit=None):
             if not (marker or angle or unit_text or tolerance_text):
                 if not re.fullmatch(r"[\s\d.,+-]+", text):
                     continue
-            if marker in ("Ø", "⌀", "%%C", "DIA.", "DIA", "Φ"):
+            if marker in ("Ã˜", "Ø", "⌀", "%%C", "DIA.", "DIA", "Φ"):
                 dtype = "diameter"
             elif marker in ("R", "RAD.", "RAD"):
                 dtype = "radius"
@@ -117,7 +117,7 @@ def parse_dimensions(texts, default_unit=None):
                     value=float(match.group("value")),
                     unit=unit,
                     dtype=dtype,
-                    raw_text=match.group(0).strip(),
+                    raw_text=text.strip(),
                     confidence=text_info.confidence,
                     location=location,
                     bbox=bbox,

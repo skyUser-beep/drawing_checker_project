@@ -43,7 +43,7 @@ export default function Run() {
     for (const item of visible) {
       const [finding] = item;
 
-      if (finding.code === "AI001") {
+      if (finding.code === "AI001" || finding.code === "AI003") {
         if (!dimensionGroup) {
           dimensionGroup = { type: "dimensions", items: [] };
           groups.push(dimensionGroup);
@@ -153,10 +153,16 @@ export default function Run() {
           {findingGroups.map((group, groupIndex) => (
             group.type === "dimensions" ? (
               <section className="dimension-review-group" key={`dimensions-${groupIndex}`}>
-                <h3>AI dimension candidates</h3>
-                <p className="hint">
-                  Review each detected candidate individually. OCR readings are not confirmed dimensions.
-                </p>
+                <div className="dimension-review-heading">
+                  <div>
+                    <h3>Detected dimensions</h3>
+                    <p className="hint">
+                      OCR-extracted dimension readings requiring engineering verification.
+                      These values are not automatically approved.
+                    </p>
+                  </div>
+                  <Pill tone="gray">{group.items.length} candidates</Pill>
+                </div>
                 {group.items.map(([finding, index]) => (
                   <FindingCard key={index} finding={finding} index={index} selected={selected === index}
                                onSelect={setSelected} onStatus={setStatus} />
