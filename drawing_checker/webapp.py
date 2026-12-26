@@ -9,6 +9,12 @@ from .extractor import extract
 from .models import Finding
 from .report import build_html
 from .review import ReviewStore
+from .check_outcomes import (
+    collect_check_outcomes,
+    delete_check_outcomes,
+    load_check_outcomes,
+    save_check_outcomes,
+)
 from .ui import shell, esc
 import html
 
@@ -52,18 +58,29 @@ def create_app(data_dir=DATA_DIR):
         return HTMLResponse(shell(title, body, active=active, script=script))
 
     def run_summary(run):
-        """Count open ERROR and WARNING findings for a stored run."""
+        """Count all open findings for the run-history status."""
         fs = run["findings"]
-        e = sum(f["severity"] == "ERROR" and f["status"] == "open" for f in fs)
-        w = sum(f["severity"] == "WARNING" and f["status"] == "open" for f in fs)
-        return e, w
+        summary = {
+            severity: sum(
+                f["severity"] == severity and f["status"] == "open"
+                for f in fs
+            )
+            for severity in ("ERROR", "WARNING", "SUGGESTION")
+        }
+        summary["unresolved"] = sum(f["status"] == "open" for f in fs)
+        return summary
 
     def status_pill(run):
         """Return the HTML status badge shown in run lists."""
         if run["signoff"]:
             return f"<span class='pill ok'>Signed: {esc(run['signoff'])}</span>"
-        e, _ = run_summary(run)
-        return f"<span class='pill err'>{e} open error{'s' if e != 1 else ''}</span>" if e else "<span class='pill warn'>Review pending</span>"
+        unresolved = run_summary(run)["unresolved"]
+        return (
+            f"<span class='pill err'>{unresolved} unresolved finding"
+            f"{'s' if unresolved != 1 else ''}</span>"
+            if unresolved
+            else "<span class='pill warn'>No unresolved findings</span>"
+        )
 
     # errors: friendly page for browsers, JSON for the API
     @app.exception_handler(HTTPException)
@@ -145,13 +162,14 @@ def create_app(data_dir=DATA_DIR):
         with open(path, "wb") as fh:
             shutil.copyfileobj(file.file, fh)
         try:
-            data, findings, n = verify(
-                path,
-                category,
-                cfg,
-                hist_path if use_history else None,
-                image_kind=image_kind,
-            )
+            with collect_check_outcomes() as outcome_collector:
+                data, findings, n = verify(
+                    path,
+                    category,
+                    cfg,
+                    hist_path if use_history else None,
+                    image_kind=image_kind,
+                )
         except Exception as e:
             raise HTTPException(400, str(e))
         store.apply_remembered(file.filename, findings)
@@ -162,6 +180,8 @@ def create_app(data_dir=DATA_DIR):
         run_id = store.save_run(
             file.filename, category, findings, source, image_kind=image_kind
         )
+        outcomes = outcome_collector.build(data, findings, cfg, category)
+        save_check_outcomes(data_dir, run_id, outcomes)
         return RedirectResponse(f"/run/{run_id}", status_code=303)
 
     def _render(run_id):
@@ -178,7 +198,15 @@ def create_app(data_dir=DATA_DIR):
             src, cfg, image_kind=run.get("image_kind", "drawing")
         )
         data.path = run["filename"]
-        return build_html(data, fs, 0, run["category"], run_id=run_id, signoff=run["signoff"])
+        return build_html(
+            data,
+            fs,
+            0,
+            run["category"],
+            run_id=run_id,
+            signoff=run["signoff"],
+            check_outcomes=load_check_outcomes(data_dir, run_id),
+        )
 
     @app.get("/run/{run_id}", response_class=HTMLResponse)
     def run_page(run_id: int):
@@ -191,6 +219,7 @@ def create_app(data_dir=DATA_DIR):
         run = store.get_run(run_id)
         if not run:
             raise HTTPException(404, "Run not found")
+        run["check_outcomes"] = load_check_outcomes(data_dir, run_id)
         run.pop("source", None)
         return run
 
@@ -338,6 +367,7 @@ def create_app(data_dir=DATA_DIR):
             raise HTTPException(404, "Run not found")
 
         source = store.delete_run(run_id)
+        delete_check_outcomes(data_dir, run_id)
 
         # Delete the uploaded file only if no other run uses it.
         if source:

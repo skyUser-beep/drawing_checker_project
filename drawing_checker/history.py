@@ -25,13 +25,14 @@ def _spec_flags(data):
 
 
 def _features(data):
-    """Reduce extracted CAD data to size, hole-diameter, and material features."""
+    """Reduce extracted CAD data to units, size, hole-diameter, and material features."""
     w = h = 0.0
     if data.bbox:
         w, h = data.bbox[2] - data.bbox[0], data.bbox[3] - data.bbox[1]
     circle_diameters = sorted(round(c.diameter, 2) for c in data.circles)
     return {
         "w": round(max(w, h), 2), "h": round(min(w, h), 2),
+        "units": data.units,
         "holes": circle_diameters,
         # These are circular-entity counts, not guaranteed hole counts. Older
         # database rows remain readable because comparison treats this field as optional.
@@ -94,6 +95,8 @@ class HistoryDB:
         scored = []
         for did, f in rows:
             f = json.loads(f)
+            if feats.get("units") and f.get("units") != feats["units"]:
+                continue
             if not feats["w"] or not f["w"]:
                 continue
             dw = abs(f["w"] - feats["w"]) / feats["w"]

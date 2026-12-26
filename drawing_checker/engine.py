@@ -14,6 +14,7 @@ from .geometry import run_geometry
 from .check_outcomes import record_check_group, record_check_outcome
 from .history import HistoryDB, compare_history
 from .models import Finding
+from .ai.dimension_association import MIN_ASSOCIATION_CONFIDENCE
 from .ai.dimension_parser import REVIEW_CONFIDENCE
 from .ai.image_validator import classifier_fallback_notice
 from .intelligence import (
@@ -182,9 +183,14 @@ def verify(
             findings.append(Finding("WARNING" if n.startswith("Scanned") else "SUGGESTION",
                                     "X001", "Input limitation", n))
     
-    associated_dimensions = {
-        association["dimension_index"]
+    associations_by_dimension = {
+        association["dimension_index"]: association
         for association in data.dimension_associations
+    }
+    associated_dimensions = {
+        dimension_index
+        for dimension_index, association in associations_by_dimension.items()
+        if association.get("confidence", 0.0) >= MIN_ASSOCIATION_CONFIDENCE
     }
 
     for index, dimension in enumerate(data.dimension_predictions, 1):
@@ -227,13 +233,22 @@ def verify(
             data.source == "image"
             and index - 1 not in associated_dimensions
         ):
+            association = associations_by_dimension.get(index - 1)
+            association_evidence = None
+            if association is not None:
+                association_evidence = (
+                    f"nearest_line={association['line_index']}; "
+                    f"distance_px={association['distance_px']:.2f}; "
+                    f"spatial_score={association.get('spatial_score', association.get('confidence', 0.0)):.3f}"
+                )
             findings.append(Finding(
                 "SUGGESTION",
                 "AI003",
                 "Dimension association unclear",
-                f"No nearby dimension line candidate was associated with '{dimension.raw_text}'. "
-                "The text may be a note or its dimension geometry may not have been detected.",
+                f"No sufficiently confident dimension-line association was found for "
+                f"'{dimension.raw_text}'. A nearby line candidate may be unrelated.",
                 location=dimension.location,
+                evidence=association_evidence,
                 issue_id=f"AI003-{index:04d}",
                 suggested_verification=(
                     "Confirm which feature this text dimensions; proximity matching is only a hint."

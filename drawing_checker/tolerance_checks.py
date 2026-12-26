@@ -6,8 +6,9 @@
 * T004 an individual tolerance looser than the drawing's general tolerance
 * T005 contradicting general tolerance statements
 
-ISO 2768-1 values are read from ``iso2768_linear`` in config/standards.yaml. They apply to metric
-drawings only. Check them against your copy of the standard before relying on T004.
+ISO 2768-1 values are read from ``iso2768_linear`` in config/standards.yaml. They apply only to
+drawings explicitly identified in millimetres. Check them against your copy of the standard before
+relying on T004.
 """
 import re
 
@@ -131,7 +132,7 @@ def check_general_vs_individual(data, cfg, texts):
             f"(\u00b1{max(scalars):g}).",
             evidence=f"class={sorted(classes)}, numeric={sorted(scalars)}",
             suggested_verification="Keep one general tolerance statement or say which features each applies to."))
-    metric = data.units != "inch"
+    metric = data.units == "mm"
     for nominal_text, nominal, tolerance, raw, pos, _ in _individual(texts):
         general = None
         if tiers:

@@ -116,8 +116,10 @@ function apply(){let n=0;$$('.fnd').forEach(e=>{const ok=flt==='all'||(flt==='op
  e.style.display=ok?'':'none';if(ok)n++});$('#none').style.display=n?'none':''}
 function recount(){const c={ERROR:0,WARNING:0,SUGGESTION:0};let done=0,n=0;
  $$('.fnd').forEach(e=>{n++;if(e.dataset.status==='open')c[e.dataset.sev]++;else done++});
+ const unresolved=c.ERROR+c.WARNING+c.SUGGESTION;
  $('#nE').textContent=c.ERROR;$('#nW').textContent=c.WARNING;$('#nS').textContent=c.SUGGESTION;
- $('#pr').style.width=(n?done/n*100:100)+'%';$('#prt').textContent=done+' of '+n+' resolved';
+ $('#pr').style.width=(n?done/n*100:100)+'%';
+ $('#prt').textContent=done+' reviewed; '+(n-done)+' unresolved';
  const st=$('#state');
 const imageBlocked=!!(
  st &&
@@ -126,20 +128,20 @@ const imageBlocked=!!(
 );
 
 if(st&&!st.dataset.signed){
- st.className='pill '+(c.ERROR||imageBlocked?'err':'warn');
- st.textContent=c.ERROR
-  ?('Not ready: '+c.ERROR+' open error'+(c.ERROR>1?'s':''))
+ st.className='pill '+(unresolved||imageBlocked?'err':'warn');
+ st.textContent=unresolved
+  ?('Not ready: '+unresolved+' unresolved finding'+(unresolved>1?'s':''))
   :(imageBlocked?'Manual review required':'Ready for sign-off');
 }
 
 const b=$('#signbtn');
 if(b){
- b.disabled=c.ERROR>0||imageBlocked;
- $('#signhint').textContent=c.ERROR>0
-  ?c.ERROR+' error(s) still open. Resolve them first.'
+ b.disabled=unresolved>0||imageBlocked;
+ $('#signhint').textContent=unresolved>0
+  ?unresolved+' finding(s) remain unreviewed ('+c.ERROR+' errors, '+c.WARNING+' warnings, '+c.SUGGESTION+' suggestions). Review every finding first.'
   :(imageBlocked
    ?'Image validation is not confirmed. Manual review is required.'
-   :'All errors resolved. Enter your name and sign off.');
+   :'All findings reviewed. Enter your name and sign off.');
 }
 }
 async function setStatus(i,s){if(RUN===null)return;let note='';
@@ -159,7 +161,7 @@ recount();apply();
 """
 
 
-def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
+def build_html(data, findings, n_refs, category, run_id=None, signoff=None, check_outcomes=None):
     """Build a report page from drawing data and findings."""
     interactive = run_id is not None
     validation_status = "not_checked"
@@ -197,8 +199,9 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
                     continue
                 x0, y0, x1, y1 = prediction.bbox
                 color = "#d93025" if (
-                    prediction.confidence is not None
-                    and prediction.confidence < REVIEW_CONFIDENCE
+                    prediction.needs_review
+                    or prediction.confidence is None
+                    or prediction.confidence < REVIEW_CONFIDENCE
                 ) else "#188038"
                 marks.append(
                     f"<rect x='{x0:.2f}' y='{y0:.2f}' width='{max(1, x1-x0):.2f}' "
@@ -272,15 +275,26 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
             associations_by_dimension.setdefault(
                 association["dimension_index"], []
             ).append(association)
+
+        def display_tolerance(prediction):
+            parts = []
+            if prediction.tolerance_upper is not None:
+                parts.append(f"+{prediction.tolerance_upper:g}")
+            if prediction.tolerance_lower is not None:
+                parts.append(f"{prediction.tolerance_lower:g}")
+            return " / ".join(parts) or "—"
+
         dimension_rows = "".join(
             "<tr>"
-            f"<td>{esc(f'{d.value:g}')}</td><td>{esc(d.unit or 'unspecified')}</td>"
+            f"<td>{esc(d.raw_text)}</td><td>{esc(d.value_text or f'{d.value:g}')}</td>"
+            f"<td>{esc(display_tolerance(d))}</td><td>{esc(d.unit or 'unspecified')}</td>"
             f"<td>{esc(d.dtype)}</td>"
             f"<td>{esc(f'{d.confidence:.2f}' if d.confidence is not None else 'n/a')}</td>"
             f"<td>{esc(', '.join(str(a['line_index'] + 1) for a in associations_by_dimension.get(i, [])) or 'none')}</td>"
+            f"<td>{'Manual review required' if d.needs_review or d.confidence is None or d.confidence < REVIEW_CONFIDENCE else 'Candidate - verify'}</td>"
             "</tr>"
             for i, d in enumerate(data.dimension_predictions)
-        ) or "<tr><td colspan='5'>No dimension-like values detected.</td></tr>"
+        ) or "<tr><td colspan='8'>No dimension-like values detected.</td></tr>"
         geometry = data.image_geometry
         geometry_summary = ""
         if geometry:
@@ -360,10 +374,11 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
                 <ul>{ocr_rows}</ul>
             </details>
             <h3>Dimension candidates</h3>
-            <div class="scroll-x"><table><thead><tr><th>Value</th><th>Unit</th>
-            <th>Type</th><th>OCR confidence</th><th>Nearby line</th></tr></thead><tbody>{dimension_rows}</tbody></table></div>
+            <div class="scroll-x"><table><thead><tr><th>Original OCR text</th><th>Nominal text</th>
+            <th>Tolerance</th><th>Unit</th><th>Type</th><th>OCR confidence</th><th>Nearby line</th>
+            <th>Review</th></tr></thead><tbody>{dimension_rows}</tbody></table></div>
             <div class="hint">Green boxes indicate parsed candidates; red boxes indicate low OCR confidence.
-            OCR confidence measures text recognition, not engineering correctness.</div>
+            OCR confidence measures text recognition, not engineering correctness. Candidates are not approved measurements.</div>
             {geometry_summary}
             {association_note}
             {symbol_summary}
@@ -429,6 +444,47 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
             f"<dt>Units</dt><dd>{esc(data.units)}</dd><dt>Approved refs</dt><dd>{n_refs}</dd>"
             f"<dt>Generated</dt><dd>{datetime.now():%Y-%m-%d %H:%M}</dd>")
 
+    if check_outcomes is None:
+        outcome_section = (
+            "<div class='card'><h2>Rule execution ledger</h2>"
+            "<p>No check execution ledger was recorded for this report; no outcomes were reconstructed.</p></div>"
+        )
+    else:
+        outcome_labels = {
+            "passed": "Passed",
+            "failed": "Failed",
+            "not_applicable": "Not applicable",
+            "skipped": "Skipped",
+            "unsupported": "Unsupported",
+        }
+        outcome_rows = []
+        for check in check_outcomes.get("checks", []):
+            status = check.get("status", "unknown")
+            reason = check.get("reason")
+            if not reason and status == "failed":
+                reason = "See findings with this rule code."
+            elif not reason and status == "passed":
+                reason = "Completed without generating a finding."
+            outcome_rows.append(
+                "<tr>"
+                f"<td>{esc(check.get('code'))}</td><td>{esc(check.get('title'))}</td>"
+                f"<td>{esc(outcome_labels.get(status, status))}</td>"
+                f"<td>{check.get('finding_count', 0)}</td>"
+                f"<td>{esc(reason or 'No additional reason recorded.')}</td>"
+                "</tr>"
+            )
+        summary = check_outcomes.get("summary", {})
+        outcome_section = (
+            "<div class='card'><h2>Rule execution ledger</h2>"
+            f"<p>{summary.get('passed', 0)} passed; {summary.get('failed', 0)} failed; "
+            f"{summary.get('skipped', 0)} skipped; "
+            f"{summary.get('not_applicable', 0)} not applicable; "
+            f"{summary.get('unsupported', 0)} unsupported.</p>"
+            "<div class='scroll-x'><table><thead><tr><th>Rule</th><th>Check</th><th>Outcome</th>"
+            f"<th>Findings</th><th>Reason</th></tr></thead><tbody>{''.join(outcome_rows)}</tbody></table></div>"
+            "</div>"
+        )
+
     # sign-off
     if signoff:
         sign = f"<div class='banner ok'>Signed off by {esc(signoff)}. Final engineering approval recorded.</div>"
@@ -460,9 +516,10 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None):
  <div class='stat err'><div class='n' id='nE'>{open_by['ERROR']}</div><div class='l'>Open errors</div></div>
  <div class='stat warn'><div class='n' id='nW'>{open_by['WARNING']}</div><div class='l'>Open warnings</div></div>
  <div class='stat info'><div class='n' id='nS'>{open_by['SUGGESTION']}</div><div class='l'>Open suggestions</div></div>
- <div class='stat'><div class='n' id='prt' style='font-size:18px;padding:6px 0'>{done} of {n} resolved</div>
+ <div class='stat'><div class='n' id='prt' style='font-size:18px;padding:6px 0'>{done} reviewed; {n-done} unresolved</div>
   <div class='progress'><i id='pr' style='width:{pct:.0f}%'></i></div></div>
 </div>
+{outcome_section}
 <div class='layout'>
  <section class='card sticky'>
   <div class='pv-bar'><h2>Drawing preview</h2>
@@ -495,7 +552,7 @@ def build_preview(data, findings):
     return {"type": "none", "content": ""}
 
 
-def write_report(path, dxf_path, data, findings, n_refs, category):
+def write_report(path, dxf_path, data, findings, n_refs, category, check_outcomes=None):
     """Write the generated HTML report to ``path`` using normalized results."""
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(build_html(data, findings, n_refs, category))
+        fh.write(build_html(data, findings, n_refs, category, check_outcomes=check_outcomes))

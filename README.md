@@ -35,7 +35,7 @@ Part categories are `bracket`, `plate`, `shaft`, `gear`, `frame`, and `default` 
 
 DXF extraction reads supported CAD entities, dimensions, text, title-block attributes, units, and configured outline geometry. DWG is converted to DXF before using that path. PDF input extracts text from its pages, renders the first page for preview, and attempts OCR on a page when it has no text layer. PDF processing does not recover CAD geometry.
 
-Raster processing prepares the image for OCR, combines configurable Tesseract passes, retains text locations and OCR confidence, parses dimension-like text, and uses OpenCV to produce lines, circles, contours, and relationship candidates in pixel coordinates. Text-to-line dimension associations use spatial proximity only.
+Raster processing prepares the image for OCR, combines configurable Tesseract passes, retains text locations and OCR confidence, parses dimension-like text, and uses OpenCV to produce lines, circles, contours, and relationship candidates in pixel coordinates. Text-to-line links are proximity candidates; weak or ambiguous matches remain flagged for manual review.
 
 Raster geometry is not calibrated to drawing units. Image-derived dimension values and symbols are suggestions to inspect, not measured engineering facts. The image screening gate can stop normal checks and request manual review. An engineer may explicitly confirm an uncertain image as a 2D drawing in the React web workflow; that override is recorded by name. Images selected as “CAD inspection” are routed to separate manual review and do not receive 2D drawing checks or sign-off.
 
@@ -105,7 +105,7 @@ The geometry rules below run for DXF data, including DWG converted to DXF. They 
 | G038 | SUGGESTION | An open polyline's endpoints are within the configured match tolerance. |
 | G039 | SUGGESTION | A polyline exceeds the configured maximum vertex count (default 100). |
 | G040 | SUGGESTION | A straight polyline segment is at least 20 times the median segment length. |
-| G041 | — | No G041 rule is present in the inspected implementation. |
+| G041 | SUGGESTION | A closed polyline has an unusually high compactness ratio. |
 
 * **G017 is not currently emitted by the normal application pipeline.** Its helper only handles raster input, but the engine calls the geometry checker only for DXF input.
 
@@ -422,10 +422,11 @@ drawing_checker_project/
 
 - DXF is required for CAD geometry checks and approved-history comparison. PDF and raster inputs do not receive the DXF geometry rule set.
 - Raster geometry is in pixels with no drawing-scale calibration. OCR, image screening, symbol detection, and dimension association can be wrong and require human verification.
+- ISO 2768 linear tolerance comparisons are made only when drawing units are explicitly identified as millimetres. New history features retain units; legacy records without unit metadata remain stored but are excluded from comparisons that require a known unit system.
 - The four-image benchmark is small and hand-labelled; it does not establish performance on other drawings.
 - No trained image classifier or symbol-detector weights are included. Training requires representative local data and independent evaluation.
-- G017's image-text overlap helper is not connected to the active geometry-check path, and G041 is not implemented.
-- `pyproject.toml` points pytest at `tests/`, but no `tests/` directory is present in the inspected project tree, so a repository test suite could not be verified.
+- G017's image-text overlap helper is not connected to the active geometry-check path.
+- The repository includes pytest tests under `tests/`; run them with `pytest -q`.
 - The Dockerfile references `requirements-full.txt`, which is absent from the project tree; the container build is therefore not verified.
 
 Possible future work (not currently implemented) includes expanding and independently validating the labelled benchmark, wiring image-text overlap detection into the image workflow, adding PDF geometry extraction, and aligning the Docker build with the available dependency files.

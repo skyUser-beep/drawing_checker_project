@@ -71,7 +71,11 @@ def image_overlay(data, findings):
         position = int(number) - 1
         if kind in ("AI001", "AI003") and 0 <= position < len(data.dimension_predictions):
             prediction = data.dimension_predictions[position]
-            low = prediction.confidence is None or prediction.confidence < REVIEW_CONFIDENCE
+            low = (
+                prediction.needs_review
+                or prediction.confidence is None
+                or prediction.confidence < REVIEW_CONFIDENCE
+            )
             markers.append({"finding": index, "bbox": prediction.bbox, "kind": "dimension", "low": low})
         elif kind == "AI002" and 0 <= position < len(data.symbol_predictions):
             markers.append({"finding": index, "bbox": data.symbol_predictions[position]["bbox"],
@@ -82,8 +86,23 @@ def image_overlay(data, findings):
         "height": data.image_size[1] if data.image_size else None,
         "markers": [m for m in markers if m["bbox"]],
         "ocr_text": [{"text": t.text, "confidence": t.confidence} for t in data.texts],
-        "dimensions": [{"value": d.value, "unit": d.unit, "type": d.dtype, "confidence": d.confidence,
-                        "raw": d.raw_text} for d in data.dimension_predictions],
+        "dimensions": [{
+            "value": d.value,
+            "value_text": d.value_text,
+            "unit": d.unit,
+            "type": d.dtype,
+            "confidence": d.confidence,
+            "raw": d.raw_text,
+            "tolerance": d.tolerance,
+            "tolerance_upper": d.tolerance_upper,
+            "tolerance_lower": d.tolerance_lower,
+            "needs_review": d.needs_review,
+            "review_required": (
+                d.needs_review
+                or d.confidence is None
+                or d.confidence < REVIEW_CONFIDENCE
+            ),
+        } for d in data.dimension_predictions],
         "geometry": {k: len(geometry.get(k, [])) for k in
                      ("lines", "circles", "arcs", "polygons", "slots", "symmetry_candidates")} if geometry else {},
     }
@@ -333,7 +352,8 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         out = Path(pv_dir) / f"{run_id}.pdf"
         build_pdf(str(out), title=run["filename"], category=run["category"], findings=run["findings"],
                   preview=info.get("preview"), title_block=info.get("title_block"), units=info.get("units", ""),
-                  signoff=run["signoff"], source_type=info.get("source_type", ""))
+                  signoff=run["signoff"], source_type=info.get("source_type", ""),
+                  check_outcomes=info.get("check_outcomes"))
         stem = os.path.splitext(os.path.basename(run["filename"]))[0] or "drawing"
         return FileResponse(out, media_type="application/pdf", filename=f"{stem}_report.pdf")
 

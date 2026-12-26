@@ -46,6 +46,7 @@ _TOLERANCE_ONLY_PREFIX = re.compile(r"\s*(?:±|\+/-|[+\-\u2212])\s*$")
 _INCOMPLETE_TOLERANCE = re.compile(
     r"^\s*(?:(?:±|[+\-\u2212])\s*(?:/\s*[+\-\u2212]?)?|/\s*[+\-\u2212]?)\s*$"
 )
+_ZERO_PADDED_INTEGER = re.compile(r"0\d+")
 _TOLERANCE_NOTE = re.compile(r"^\s*(?:GENERAL\s+)?TOLERANCES?\s*[:=]", re.IGNORECASE)
 _ANGLE_TOLERANCE_NOTE = re.compile(
     r"^\s*ANGLES?\s*[:=]\s*(?:±|\+/-|[+\-\u2212])", re.IGNORECASE
@@ -159,6 +160,10 @@ def parse_dimensions(texts, default_unit=None):
                 for item in (tolerance, tolerance_upper, tolerance_lower)
             ):
                 continue
+            ambiguous_zero_padding = (
+                _ZERO_PADDED_INTEGER.fullmatch(match.group("value")) is not None
+                and not (marker or angle or unit_text or tolerance_text)
+            )
             predictions.append(
                 DimensionPrediction(
                     value=value,
@@ -172,7 +177,7 @@ def parse_dimensions(texts, default_unit=None):
                     value_text=match.group("value"),
                     tolerance_upper=tolerance_upper,
                     tolerance_lower=tolerance_lower,
-                    needs_review=normalization_changed,
+                    needs_review=normalization_changed or ambiguous_zero_padding,
                 )
             )
     return _deduplicate_dimension_predictions(

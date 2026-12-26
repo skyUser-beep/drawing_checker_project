@@ -165,7 +165,9 @@ def extract_image(path, image_kind="drawing", confirmed_by=None) -> DrawingData:
         data.texts, data.units if data.units != "unitless" else None
     )
     data.dimension_associations = associate_dimensions(
-        data.dimension_predictions, data.image_geometry.get("lines", [])
+        data.dimension_predictions,
+        data.image_geometry.get("lines", []),
+        data.image_geometry,
     )
     data.notes.append(
         "Image input: OCR and geometry are heuristic candidates; raster geometry is uncalibrated "

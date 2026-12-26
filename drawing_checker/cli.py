@@ -6,13 +6,18 @@ from .history import HistoryDB
 from .extractor import extract
 from .sample import make_sample
 from .export import to_json, to_csv
+from .check_outcomes import collect_check_outcomes
 
 
 def _check_one(path, category, cfg, db, out_html, out_json=None, image_kind="drawing",
                previous=None, out_pdf=None):
     """Verify one drawing and write its HTML and optional JSON / PDF reports."""
-    data, findings, n = verify(path, category, cfg, db, image_kind=image_kind, previous=previous)
-    write_report(out_html, path, data, findings, n, category)
+    with collect_check_outcomes() as outcome_collector:
+        data, findings, n = verify(
+            path, category, cfg, db, image_kind=image_kind, previous=previous
+        )
+    check_outcomes = outcome_collector.build(data, findings, cfg, category)
+    write_report(out_html, path, data, findings, n, category, check_outcomes=check_outcomes)
     if out_json:
         to_json(out_json, data, findings, category)
     if out_pdf:
@@ -20,7 +25,8 @@ def _check_one(path, category, cfg, db, out_html, out_json=None, image_kind="dra
         from .report_pdf import build_pdf
         build_pdf(out_pdf, title=os.path.basename(path), category=category,
                   findings=[f.to_dict() for f in findings], preview=build_preview(data, findings),
-                  title_block=data.title_block, units=data.units, source_type=data.source)
+                  title_block=data.title_block, units=data.units, source_type=data.source,
+                  check_outcomes=check_outcomes)
     return data, findings, n
 
 

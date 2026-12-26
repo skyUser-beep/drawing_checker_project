@@ -129,8 +129,9 @@ export default function Run() {
   if (!run) return <div className="card empty">Loading...</div>;
 
   const c = run.counts;
+  const unresolved = Math.max(0, c.total - c.resolved);
   const statePill = run.signoff ? <Pill tone="ok">Signed off</Pill>
-    : c.errors ? <Pill tone="err">Not ready: {c.errors} open error{c.errors > 1 ? "s" : ""}</Pill>
+    : unresolved ? <Pill tone={c.errors ? "err" : "warn"}>Not ready: {unresolved} unresolved finding{unresolved > 1 ? "s" : ""}</Pill>
     : imageBlocked ? <Pill tone="err">Manual review required</Pill>
     : <Pill tone="warn">Ready for sign-off</Pill>;
   const info = run.image;
@@ -164,7 +165,7 @@ export default function Run() {
         <div className="stat stat-reviewed">
           <div className="stat-reviewed-head"><span>FINDINGS REVIEWED</span><b>{c.resolved}<small> / {c.total}</small></b></div>
           <div className="progress"><i style={{ width: `${c.total ? (c.resolved / c.total) * 100 : 100}%` }} /></div>
-          <div className="l">{c.total ? "Review decisions recorded" : "No findings generated"}</div>
+          <div className="l">{c.total ? `${unresolved} unresolved finding${unresolved === 1 ? "" : "s"}` : "No findings generated"}</div>
         </div>
       </div>
 
@@ -280,12 +281,18 @@ export default function Run() {
           {info.dimensions.length === 0 ? <div className="hint">No dimension-like values detected.</div> : (
             <div className="scroll-x">
               <table>
-                <thead><tr><th>Raw text</th><th>Value</th><th>Unit</th><th>Type</th><th>OCR confidence</th></tr></thead>
+                <thead><tr><th>Original OCR text</th><th>Nominal text</th><th>Tolerance</th><th>Unit</th><th>Type</th><th>OCR confidence</th><th>Review</th></tr></thead>
                 <tbody>
                   {info.dimensions.map((d, i) => (
                     <tr key={i}>
-                      <td>{displayOcrText(d.raw)}</td><td>{d.value}</td><td>{d.unit || "unspecified"}</td><td>{d.type}</td>
+                      <td>{d.raw}</td><td>{d.value_text ?? d.value}</td>
+                      <td>{[
+                        d.tolerance_upper == null ? null : `+${d.tolerance_upper}`,
+                        d.tolerance_lower == null ? null : `${d.tolerance_lower}`,
+                      ].filter(Boolean).join(" / ") || "—"}</td>
+                      <td>{d.unit || "unspecified"}</td><td>{d.type}</td>
                       <td>{d.confidence == null ? "n/a" : d.confidence.toFixed(2)}</td>
+                      <td>{d.review_required ? "Manual review required" : "Candidate — verify"}</td>
                     </tr>
                   ))}
                 </tbody>

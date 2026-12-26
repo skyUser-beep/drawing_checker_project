@@ -137,6 +137,10 @@ class DimensionPrediction:
             "location": self.location,
             "bbox": self.bbox,
             "tolerance": self.tolerance,
+            "value_text": self.value_text,
+            "tolerance_upper": self.tolerance_upper,
+            "tolerance_lower": self.tolerance_lower,
+            "needs_review": self.needs_review,
         }
 
 

@@ -37,6 +37,59 @@ _NEXT_LABEL = re.compile(
 
 # 02, B, A1, 2B, 01-A ... (a plain word such as "table" is not a revision)
 _PLAUSIBLE_REVISION = re.compile(r"(?:[A-Z]{1,2}|\d{1,3}[A-Z]?|[A-Z]\d{1,2}|\d{1,2}[-.][A-Z0-9]{1,2})", re.I)
+_TITLE_BLOCK_MIN_CONFIDENCE = 0.65
+
+
+def _title_text_is_confident(text):
+    return text.confidence is None or text.confidence >= _TITLE_BLOCK_MIN_CONFIDENCE
+
+
+def _title_text_box(text):
+    if not text.bbox or len(text.bbox) != 4:
+        return None
+    try:
+        x0, y0, x1, y1 = (float(value) for value in text.bbox)
+    except (TypeError, ValueError):
+        return None
+    if x1 < x0 or y1 < y0:
+        return None
+    return x0, y0, x1, y1
+
+
+def _title_value_distance(label, value):
+    """Measure a nearby title-block cell without assuming image/CAD Y direction."""
+    label_box = _title_text_box(label)
+    value_box = _title_text_box(value)
+    if label_box and value_box:
+        lx0, ly0, lx1, ly1 = label_box
+        vx0, vy0, vx1, vy1 = value_box
+        label_height = max(1.0, ly1 - ly0)
+        value_height = max(1.0, vy1 - vy0)
+        text_height = max(label_height, value_height)
+        row_distance = abs((ly0 + ly1 - vy0 - vy1) / 2)
+        horizontal_gap = vx0 - lx1
+        if (
+            row_distance <= text_height * 0.75
+            and horizontal_gap >= -text_height * 0.25
+            and horizontal_gap <= max(80.0, text_height * 12)
+        ):
+            return (max(0.0, horizontal_gap) ** 2 + row_distance ** 2) ** 0.5
+
+        overlap = max(0.0, min(lx1, vx1) - max(lx0, vx0))
+        narrower_width = max(1.0, min(lx1 - lx0, vx1 - vx0))
+        vertical_gap = max(0.0, max(ly0, vy0) - min(ly1, vy1))
+        if overlap / narrower_width >= 0.35 and vertical_gap <= max(8.0, text_height * 2.5):
+            center_distance = abs((lx0 + lx1 - vx0 - vx1) / 2)
+            return (center_distance ** 2 + vertical_gap ** 2) ** 0.5
+        return None
+
+    dx = value.pos[0] - label.pos[0]
+    dy = abs(value.pos[1] - label.pos[1])
+    if 0 < dx <= 80 and dy <= 8:
+        return (dx ** 2 + dy ** 2) ** 0.5
+    if abs(dx) <= 8 and 0 < dy <= 80:
+        return (dx ** 2 + dy ** 2) ** 0.5
+    return None
 
 
 def _clean_value(key, value):
@@ -113,42 +166,58 @@ def _norm_tag(tag: str) -> str:
 
 
 def parse_title_block(texts):
-    """Extract canonical title-block values from CAD or OCR text."""
-    tb = {}
+    """Extract confident title-block values from CAD or OCR text."""
+    candidates = {}
+    seen = set()
+    pending = []
+
+    def add_candidate(key, value, confidence, distance=0.0):
+        if value:
+            rank = confidence if confidence is not None else 1.0
+            candidates.setdefault(key, []).append((rank, distance, value))
+
     for t in texts:
         if t.tag:
             key = _norm_tag(t.tag)
             if key in TITLE_PATTERNS:
-                tb[key] = t.text.strip()
-    pending = {}
+                seen.add(key)
+                if _title_text_is_confident(t):
+                    add_candidate(key, _clean_value(key, t.text.strip()), t.confidence)
+
     for t in texts:
         for line in t.text.splitlines():
             for key, pat in TITLE_PATTERNS.items():
-                if key in tb:
-                    continue
                 m = re.search(pat, line.strip(), re.IGNORECASE)
                 if m:
+                    seen.add(key)
                     val = _clean_value(key, m.group(1))
                     if val:
-                        tb[key] = val
+                        if _title_text_is_confident(t):
+                            add_candidate(key, val, t.confidence)
                     else:
-                        pending[key] = t
-    # A blank title-block label may have its value in an adjacent cell; choose
-    # the nearest non-label text to the right on the same row or just below.
-    for key, label in pending.items():
-        if key in tb:
+                        pending.append((key, t))
+
+    # A blank title-block label may have its value in an adjacent cell.
+    for key, label in pending:
+        if not _title_text_is_confident(label):
             continue
-        best, best_d = None, None
         for o in texts:
-            if o is label or not o.text.strip() or _LABEL_ONLY.search(o.text):
+            if (
+                o is label
+                or not o.text.strip()
+                or _LABEL_ONLY.search(o.text)
+                or not _title_text_is_confident(o)
+            ):
                 continue
-            dx, dy = o.pos[0] - label.pos[0], label.pos[1] - o.pos[1]
-            if (0 < dx <= 80 and abs(dy) <= 3) or (abs(dx) <= 3 and 0 < dy <= 8):
-                d = (dx ** 2 + dy ** 2) ** 0.5
-                if best is None or d < best_d:
-                    best, best_d = o, d
-        tb[key] = best.text.strip() if best else ""
-    return tb
+            distance = _title_value_distance(label, o)
+            if distance is not None:
+                add_candidate(key, _clean_value(key, o.text.strip()), o.confidence, distance)
+
+    result = {}
+    for key in seen:
+        values = candidates.get(key, [])
+        result[key] = min(values, key=lambda item: (item[1], -item[0]))[2] if values else ""
+    return result
 
 
 def _dim_has_tolerance(e):

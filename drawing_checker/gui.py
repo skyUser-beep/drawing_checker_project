@@ -12,6 +12,7 @@ from .engine import IMAGE_EXTS, load_config, verify
 from .report import render_svg, build_html
 from .history import HistoryDB
 from .review import ReviewStore
+from .check_outcomes import collect_check_outcomes, save_check_outcomes
 from .ai.dimension_parser import REVIEW_CONFIDENCE
 
 SEV_COLOR = {"ERROR": "#d93025", "WARNING": "#e8a200", "SUGGESTION": "#1a73e8"}
@@ -55,8 +56,9 @@ class Viewer(QGraphicsView):
                     continue
                 x0, y0, x1, y1 = prediction.bbox
                 color = QColor(
-                    "#d93025" if prediction.confidence is not None
-                    and prediction.confidence < REVIEW_CONFIDENCE else "#188038"
+                    "#d93025" if prediction.needs_review
+                    or prediction.confidence is None
+                    or prediction.confidence < REVIEW_CONFIDENCE else "#188038"
                 )
                 painter.setPen(QPen(color, 2))
                 painter.drawRect(QRectF(x0 * sx, y0 * sy, (x1 - x0) * sx, (y1 - y0) * sy))
@@ -88,10 +90,12 @@ class MainWindow(QMainWindow):
         """Build the UI and open the local history/review databases."""
         super().__init__()
         os.makedirs(data_dir, exist_ok=True)
+        self.data_dir = data_dir
         self.cfg = load_config()
         self.hist_path = os.path.join(data_dir, "history.db")
         self.store = ReviewStore(os.path.join(data_dir, "reviews.db"))
         self.path = None; self.data = None; self.findings = []; self.n_refs = 0
+        self.check_outcomes = None
         self.setWindowTitle("Drawing Checker")
         self.resize(1300, 800)
 
@@ -156,16 +160,20 @@ class MainWindow(QMainWindow):
                 if os.path.splitext(self.path)[1].lower() in IMAGE_EXTS
                 else "drawing"
             )
-            self.data, self.findings, self.n_refs = verify(
-                self.path,
-                self.cat.currentText(),
-                self.cfg,
-                db,
-                image_kind=image_kind,
-            )
+            with collect_check_outcomes() as outcome_collector:
+                self.data, self.findings, self.n_refs = verify(
+                    self.path,
+                    self.cat.currentText(),
+                    self.cfg,
+                    db,
+                    image_kind=image_kind,
+                )
         except Exception as e:
             QMessageBox.critical(self, "Verification failed", str(e)); return
         self.store.apply_remembered(os.path.basename(self.path), self.findings)
+        self.check_outcomes = outcome_collector.build(
+            self.data, self.findings, self.cfg, self.cat.currentText()
+        )
         if self.data.source == "image" and self.findings and self.findings[0].code == "IMG001":
             QMessageBox.warning(
                 self,
@@ -236,7 +244,13 @@ class MainWindow(QMainWindow):
         out, _ = QFileDialog.getSaveFileName(self, "Save report", "report.html", "HTML (*.html)")
         if out:
             with open(out, "w", encoding="utf-8") as fh:
-                fh.write(build_html(self.data, self.findings, self.n_refs, self.cat.currentText()))
+                fh.write(build_html(
+                    self.data,
+                    self.findings,
+                    self.n_refs,
+                    self.cat.currentText(),
+                    check_outcomes=self.check_outcomes,
+                ))
 
     def add_approved(self):
         """Add a reviewed DXF-derived drawing to the approved-history database."""
@@ -248,7 +262,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Saved", f"{did} added to approved history.")
 
     def sign_off(self):
-        """Persist the run and record engineer sign-off when no ERROR remains open."""
+        """Persist the run and record sign-off after every finding is reviewed."""
         if not self.data:
             return
         if self.data.source == "image" and not any(
@@ -268,18 +282,31 @@ class MainWindow(QMainWindow):
                 "Image validation is not confirmed. Manual review is required."
             )
             QMessageBox.warning(self, "Cannot sign off", message); return
-        if any(f.severity == "ERROR" and f.status == "open" for f in self.findings):
-            QMessageBox.warning(self, "Cannot sign off", "Resolve all ERROR findings first."); return
+        unresolved = [f for f in self.findings if f.status == "open"]
+        if unresolved:
+            counts = {
+                severity: sum(f.severity == severity for f in unresolved)
+                for severity in ("ERROR", "WARNING", "SUGGESTION")
+            }
+            QMessageBox.warning(
+                self,
+                "Cannot sign off",
+                f"Review all {len(unresolved)} open finding(s) first "
+                f"({counts['ERROR']} errors, {counts['WARNING']} warnings, "
+                f"{counts['SUGGESTION']} suggestions).",
+            )
+            return
         name, ok = QInputDialog.getText(self, "Sign off", "Engineer name:")
         if ok and name.strip():
-            self.store.save_run(
+            rid = self.store.save_run(
                 os.path.basename(self.path),
                 self.cat.currentText(),
                 self.findings,
                 self.path,
                 image_kind=self.data.image_kind,
             )
-            rid = self.store.list_runs(1)[0][0]
+            if self.check_outcomes is not None:
+                save_check_outcomes(self.data_dir, rid, self.check_outcomes)
             self.store.sign_off(rid, name)
             QMessageBox.information(self, "Signed off", f"Recorded sign-off by {name.strip()}.")
 

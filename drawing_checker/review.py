@@ -99,16 +99,24 @@ class ReviewStore:
         self.con.commit()
 
     def sign_off(self, run_id, engineer):
-        """Record final sign-off only after all ERROR findings are resolved."""
+        """Record final sign-off only after every finding has a review decision."""
         run = self.get_run(run_id)
         if run and run["image_kind"] == "cad_inspection":
             raise ValueError(
                 "CAD inspection images require their dedicated manual review workflow; "
                 "2D drawing sign-off is not available."
             )
-        blocking = [f for f in run["findings"] if f["severity"] == "ERROR" and f["status"] == "open"]
+        blocking = [f for f in run["findings"] if f["status"] == "open"]
         if blocking:
-            raise ValueError(f"{len(blocking)} ERROR finding(s) are still open; resolve them before sign-off.")
+            by_severity = {
+                severity: sum(f["severity"] == severity for f in blocking)
+                for severity in ("ERROR", "WARNING", "SUGGESTION")
+            }
+            raise ValueError(
+                f"{len(blocking)} finding(s) remain unreviewed "
+                f"({by_severity['ERROR']} errors, {by_severity['WARNING']} warnings, "
+                f"{by_severity['SUGGESTION']} suggestions); review every finding before sign-off."
+            )
         if not engineer.strip():
             raise ValueError("Engineer name is required.")
         self.con.execute("UPDATE runs SET signoff=?, signed_at=? WHERE id=?", (engineer.strip(), time.time(), run_id))

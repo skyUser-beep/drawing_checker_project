@@ -7,16 +7,16 @@ export default function SignOff({ run, blockedByImage, imageKind, onSignOff }) {
   if (run.signoff) {
     return <div className="banner ok">Signed off by {run.signoff}. Final engineering approval recorded.</div>;
   }
-  const openErrors = run.counts.errors;
+  const unresolved = run.findings.filter((finding) => finding.status === "open").length;
   const isCadInspection = imageKind === "cad_inspection";
-  const blocked = openErrors > 0 || blockedByImage || isCadInspection;
-  const hint = openErrors > 0
-    ? `${openErrors} error(s) still open. Resolve them first.`
+  const blocked = unresolved > 0 || blockedByImage || isCadInspection;
+  const hint = unresolved > 0
+    ? `${unresolved} finding(s) remain unreviewed (${run.counts.errors} errors, ${run.counts.warnings} warnings, ${run.counts.suggestions} suggestions). Review every finding first.`
     : isCadInspection
       ? "CAD inspection images require their dedicated manual review workflow."
       : blockedByImage
         ? "Image validation is not confirmed. Manual review is required."
-        : "All errors resolved. Enter your name and sign off.";
+        : "All findings reviewed. Enter your name and sign off.";
 
   async function submit() {
     setBusy(true);

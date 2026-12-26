@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import json
 import math
 import re
+from pathlib import Path
 
 from .ai.text_blocks import callout_blocks
 from .dimension_checks import _QUANTITY
@@ -143,6 +145,29 @@ def record_check_outcome(code, finding_count):
     collector = _ACTIVE_COLLECTOR.get()
     if collector is not None:
         collector.record_single(code, finding_count)
+
+
+def save_check_outcomes(data_dir, run_id, outcomes):
+    """Persist a run ledger separately from the review database schema."""
+    path = Path(data_dir) / "outcomes" / f"{int(run_id)}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(outcomes), encoding="utf-8")
+    return path
+
+
+def load_check_outcomes(data_dir, run_id):
+    """Load a persisted ledger, leaving historical runs explicitly unavailable."""
+    path = Path(data_dir) / "outcomes" / f"{int(run_id)}.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def delete_check_outcomes(data_dir, run_id):
+    """Remove only the ledger belonging to a deleted run."""
+    path = Path(data_dir) / "outcomes" / f"{int(run_id)}.json"
+    if path.exists():
+        path.unlink()
 
 
 class CheckOutcomeCollector:
@@ -436,7 +461,8 @@ class CheckOutcomeCollector:
         classes = {match.group(1).lower() for match in _ISO_CLASS.finditer(blob)}
         scalars = {float(match.group("tol")) for match in _GENERAL_SCALAR.finditer(blob)}
         tiers = {len(match.group("x")) for match in _TIERS.finditer(blob)}
-        metric = data.units != "inch"
+        metric = data.units == "mm"
+        general_present = bool(classes or scalars or tiers)
         if tiers:
             comparable_general = any(
                 (len(nominal_text.split(".", 1)[1]) if "." in nominal_text else 0) in tiers
@@ -453,11 +479,17 @@ class CheckOutcomeCollector:
         else:
             comparable_general = False
         conflicting_general = len(classes) > 1 or bool(classes and scalars and not tiers)
+        t004_reason = "An individual tolerance and a comparable general tolerance are required."
+        if len(classes) == 1 and not metric and not scalars and not tiers:
+            t004_reason = (
+                "ISO 2768 linear tolerances are compared only for drawings explicitly "
+                f"identified in millimetres; drawing units are '{data.units}'."
+            )
         checks = {
             "T001": (dangling, "No malformed tolerance marker was present in free text."),
             "T002": (bool(individual), "No individual tolerance value was found."),
             "T003": (bool(individual), "No individual tolerance value was found."),
-            "T004": (bool(individual and general_present and comparable_general), "An individual tolerance and a comparable general tolerance are required."),
+            "T004": (bool(individual and general_present and comparable_general), t004_reason),
             "T005": (conflicting_general, "No competing general tolerance statements were found."),
         }
         return [
