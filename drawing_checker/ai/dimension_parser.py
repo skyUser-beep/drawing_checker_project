@@ -188,7 +188,7 @@ def _deduplicate_dimension_predictions(predictions):
     return unique
 
 
-_LEADING_DOT_DIAMETER = re.compile(r"(?:Ø|⌀|φ)\s*\.\d", re.IGNORECASE)
+_LEADING_DOT_DIAMETER = re.compile(r"(?:\u00C3\u02DC|\u00D8|\u2300|\u03C6)\s*\.\d", re.IGNORECASE)
 _SINGLE_DIGIT_THREE_DECIMALS = re.compile(r"\d\.\d{3}")
 
 

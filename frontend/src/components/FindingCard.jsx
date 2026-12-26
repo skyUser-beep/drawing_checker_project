@@ -12,6 +12,8 @@ export default function FindingCard({ finding, index, selected, onSelect, onStat
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState(finding.note || "");
   const resolved = finding.status !== "open";
+  const displayOcrText = (value) =>
+    typeof value === "string" ? value.replaceAll("\u00C3\u02DC", "\u00D8") : value;
 
   const choose = (status) => {
     if (status === "corrected") {
@@ -41,9 +43,9 @@ export default function FindingCard({ finding, index, selected, onSelect, onStat
         <h4>{finding.title}</h4>
         <Pill tone="gray">{STATUS_LABEL[finding.status]}</Pill>
       </header>
-      <p>{finding.message}</p>
-      {finding.evidence && <div className="ev">{finding.evidence}</div>}
-      {finding.suggested_verification && <div className="note-text">{finding.suggested_verification}</div>}
+      <p>{displayOcrText(finding.message)}</p>
+      {finding.evidence && <div className="ev">{displayOcrText(finding.evidence)}</div>}
+      {finding.suggested_verification && <div className="note-text">{displayOcrText(finding.suggested_verification)}</div>}
       {finding.status === "corrected" && finding.note && (
         <div className="note-text">Corrected reading: <b>{finding.note}</b></div>
       )}

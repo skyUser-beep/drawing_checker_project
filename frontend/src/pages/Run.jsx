@@ -11,6 +11,12 @@ import { Pill } from "../components/ui.jsx";
 const SOURCE_LABEL = { dxf: "DXF", pdf: "PDF", image: "Image (OCR)" };
 const FILTERS = [["all", "All"], ["ERROR", "Errors"], ["WARNING", "Warnings"], ["SUGGESTION", "Suggestions"], ["open", "Open only"]];
 
+function displayOcrText(value) {
+  return typeof value === "string"
+    ? value.replaceAll("\u00C3\u02DC", "\u00D8")
+    : value;
+}
+
 export default function Run() {
   const { id } = useParams();
   const toast = useToast();
@@ -217,7 +223,7 @@ export default function Run() {
           <details className="ocr-raw">
             <summary>OCR extracted text ({info.ocr_text.length} items)</summary>
             {info.ocr_text.length === 0 ? <div className="hint">No text detected in image.</div> : (
-              <ul className="ocr-list">{info.ocr_text.map((t, i) => <li key={i}>{t.text}</li>)}</ul>
+              <ul className="ocr-list">{info.ocr_text.map((t, i) => <li key={i}>{displayOcrText(t.text)}</li>)}</ul>
             )}
           </details>
           <h3>Dimension candidates</h3>
@@ -228,7 +234,7 @@ export default function Run() {
                 <tbody>
                   {info.dimensions.map((d, i) => (
                     <tr key={i}>
-                      <td>{d.raw}</td><td>{d.value}</td><td>{d.unit || "unspecified"}</td><td>{d.type}</td>
+                      <td>{displayOcrText(d.raw)}</td><td>{d.value}</td><td>{d.unit || "unspecified"}</td><td>{d.type}</td>
                       <td>{d.confidence == null ? "n/a" : d.confidence.toFixed(2)}</td>
                     </tr>
                   ))}
