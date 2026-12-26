@@ -20,8 +20,8 @@ export function RunStatus({ run }) {
 
 export const Logo = () => (
   <svg viewBox="0 0 32 32" fill="none" width="28" height="28" aria-hidden="true">
-    <rect width="32" height="32" rx="8" fill="#2457f5" />
+    <rect width="32" height="32" rx="8" fill="#17374b" />
     <path d="M8 22V10h9a4 4 0 010 8h-5" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-    <circle cx="22.5" cy="22.5" r="3" stroke="#fff" strokeWidth="2" />
+    <circle cx="22.5" cy="22.5" r="3" stroke="#48c2a8" strokeWidth="2" />
   </svg>
 );

@@ -107,6 +107,7 @@ class TextInfo:
     bbox: Optional[Tuple[float, float, float, float]] = None
     layer: str = ""
     space: str = "model"
+    raw_text: Optional[str] = None
 
 @dataclass(frozen=True)
 class DimensionPrediction:
@@ -120,6 +121,10 @@ class DimensionPrediction:
     location: Point
     bbox: Optional[Tuple[float, float, float, float]]
     tolerance: Optional[float] = None
+    value_text: Optional[str] = None
+    tolerance_upper: Optional[float] = None
+    tolerance_lower: Optional[float] = None
+    needs_review: bool = False
 
     def to_dict(self):
         """Return the candidate fields in an export-friendly shape."""

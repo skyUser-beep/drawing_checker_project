@@ -44,6 +44,7 @@ def _ocr_image(img):
             text=line.text,
             pos=(line.pos[0], height - line.pos[1]),
             confidence=line.confidence,
+            raw_text=line.raw_text,
             bbox=(
                 line.bbox[0],
                 height - line.bbox[3],

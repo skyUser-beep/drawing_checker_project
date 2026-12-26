@@ -9,7 +9,14 @@ import { useToast } from "../components/Toast.jsx";
 import { Pill } from "../components/ui.jsx";
 
 const SOURCE_LABEL = { dxf: "DXF", pdf: "PDF", image: "Image (OCR)" };
-const FILTERS = [["all", "All"], ["ERROR", "Errors"], ["WARNING", "Warnings"], ["SUGGESTION", "Suggestions"], ["open", "Open only"]];
+const FILTERS = [["all", "All findings"], ["ERROR", "Errors"], ["WARNING", "Warnings"], ["SUGGESTION", "Suggestions"], ["open", "Open only"]];
+const OUTCOME_STATUSES = [
+  ["passed", "Passed"],
+  ["failed", "Failed"],
+  ["not_applicable", "Not applicable"],
+  ["skipped", "Skipped"],
+  ["unsupported", "Unsupported"],
+];
 
 function displayOcrText(value) {
   return typeof value === "string"
@@ -24,6 +31,7 @@ export default function Run() {
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(null);
   const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -38,9 +46,16 @@ export default function Run() {
   const isCadInspection = !!run && run.image_kind === "cad_inspection";
   const visible = useMemo(() => {
     if (!run) return [];
-    return run.findings.map((f, i) => [f, i]).filter(([f]) =>
-      filter === "all" || (filter === "open" ? f.status === "open" : f.severity === filter));
-  }, [run, filter]);
+    const needle = search.trim().toLowerCase();
+    return run.findings.map((f, i) => [f, i]).filter(([f]) => {
+      const matchesFilter = filter === "all"
+        || (filter === "open" ? f.status === "open" : f.severity === filter);
+      const matchesSearch = !needle || [
+        f.code, f.title, f.message, f.evidence, f.suggested_verification, f.status,
+      ].some((value) => String(value || "").toLowerCase().includes(needle));
+      return matchesFilter && matchesSearch;
+    });
+  }, [run, filter, search]);
 
   const findingGroups = useMemo(() => {
     const groups = [];
@@ -124,11 +139,18 @@ export default function Run() {
   return (
     <>
       <div className="runhead">
-        <h1>{run.filename}</h1>
-        <Pill>{run.category}</Pill>
-        <Pill tone="gray">{SOURCE_LABEL[run.source_type] || run.source_type}</Pill>
-        {statePill}
-        <a className="btn sm" href={api.reportUrl(run.id)} download>Download PDF</a>
+        <div className="runhead-main">
+          <div className="eyebrow">INSPECTION REPORT</div>
+          <h1>{run.filename}</h1>
+          <div className="runhead-meta">
+            <Pill>{run.category}</Pill>
+            <Pill tone="gray">{SOURCE_LABEL[run.source_type] || run.source_type}</Pill>
+            {statePill}
+          </div>
+        </div>
+        <a className="btn report-download" href={api.reportUrl(run.id)} download>
+          <span className="download-icon" aria-hidden="true">↓</span> Download PDF
+        </a>
       </div>
 
       {run.source_type === "image" && run.validation.status !== "not_checked" && (
@@ -139,22 +161,42 @@ export default function Run() {
         <div className="stat err"><div className="n">{c.errors}</div><div className="l">Open errors</div></div>
         <div className="stat warn"><div className="n">{c.warnings}</div><div className="l">Open warnings</div></div>
         <div className="stat info"><div className="n">{c.suggestions}</div><div className="l">Open suggestions</div></div>
-        <div className="stat">
-          <div className="n" style={{ fontSize: 18, padding: "6px 0" }}>{c.resolved} of {c.total} resolved</div>
+        <div className="stat stat-reviewed">
+          <div className="stat-reviewed-head"><span>FINDINGS REVIEWED</span><b>{c.resolved}<small> / {c.total}</small></b></div>
           <div className="progress"><i style={{ width: `${c.total ? (c.resolved / c.total) * 100 : 100}%` }} /></div>
+          <div className="l">{c.total ? "Review decisions recorded" : "No findings generated"}</div>
         </div>
       </div>
 
+      <CheckOutcomeLedger ledger={run.check_outcomes} />
+
       <div className="layout">
         <Preview preview={run.preview} image={info} selected={selected} onSelect={choose} />
-        <section>
-          <div className="tabs">
-            {FILTERS.map(([key, label]) => (
-              <button key={key} className={`tab${filter === key ? " on" : ""}`} onClick={() => setFilter(key)}>
-                {key === "all" ? `${label} (${c.total})` : label}
-              </button>
-            ))}
+        <section className="findings-column">
+          <div className="findings-panel-heading">
+            <div><div className="eyebrow">REVIEW QUEUE</div><h2>Inspection findings</h2></div>
+            <Pill tone="gray">{c.total} total</Pill>
           </div>
+          <label className="search-field finding-search">
+            <span className="search-icon" aria-hidden="true">⌕</span>
+            <input aria-label="Search findings" value={search} onChange={(e) => setSearch(e.target.value)}
+                   placeholder="Search code, finding, evidence..." />
+            {search && <button type="button" aria-label="Clear finding search" onClick={() => setSearch("")}>×</button>}
+          </label>
+          <div className="tabs" role="group" aria-label="Filter findings">
+            {FILTERS.map(([key, label]) => {
+              const count = key === "all" ? c.total
+                : key === "open" ? run.findings.filter((finding) => finding.status === "open").length
+                  : run.findings.filter((finding) => finding.severity === key).length;
+              return (
+                <button key={key} className={`tab${filter === key ? " on" : ""}`}
+                        aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                  {label}<span>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="results-count">Showing {visible.length} of {c.total} findings</div>
           {run.findings.length === 0 && <div className="card empty">No issues found. Nice work.</div>}
           {findingGroups.map((group, groupIndex) => (
             group.type === "dimensions" ? (
@@ -179,7 +221,15 @@ export default function Run() {
                            selected={selected === group.item[1]} onSelect={setSelected} onStatus={setStatus} />
             )
           ))}
-          {run.findings.length > 0 && visible.length === 0 && <div className="card empty">Nothing in this filter.</div>}
+          {run.findings.length > 0 && visible.length === 0 && (
+            <div className="card empty filter-empty">
+              <b>No findings match this view.</b>
+              <span>Try a different filter or search phrase.</span>
+              {(filter !== "all" || search) && (
+                <button className="link-btn" onClick={() => { setFilter("all"); setSearch(""); }}>Reset filters</button>
+              )}
+            </div>
+          )}
 
           {isCadInspection ? (
             <div className="card" style={{ marginTop: 16 }}>
@@ -252,6 +302,69 @@ export default function Run() {
         </div>
       )}
     </>
+  );
+}
+
+function CheckOutcomeLedger({ ledger }) {
+  if (!ledger) {
+    return (
+      <section className="check-outcomes check-outcomes-unavailable" aria-label="Check outcomes">
+        <div>
+          <div className="eyebrow">CHECK OUTCOMES</div>
+          <h2>Rule execution ledger unavailable</h2>
+          <p>
+            This run predates outcome tracking. No pass, fail, or skipped states are inferred.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  const summary = ledger.summary || {};
+  const checks = Array.isArray(ledger.checks) ? ledger.checks : [];
+  return (
+    <section className="check-outcomes" aria-label="Check outcomes">
+      <div className="check-outcomes-heading">
+        <div>
+          <div className="eyebrow">CHECK OUTCOMES</div>
+          <h2>Rule execution ledger</h2>
+          <p>Pass/fail outcomes are separate from finding review decisions.</p>
+        </div>
+        <span className="check-outcomes-total">{summary.total || 0} checks tracked</span>
+      </div>
+      <div className="check-outcomes-summary">
+        {OUTCOME_STATUSES.map(([key, label]) => (
+          <div className={`outcome-count outcome-${key}`} key={key}>
+            <b>{summary[key] || 0}</b><span>{label}</span>
+          </div>
+        ))}
+      </div>
+      <details className="check-outcomes-details">
+        <summary>View check register <span>{checks.length} rules</span></summary>
+        <div className="scroll-x">
+          <table>
+            <thead>
+              <tr><th>Rule</th><th>Check</th><th>Outcome</th><th>Findings</th><th>Coverage note</th></tr>
+            </thead>
+            <tbody>
+              {checks.map((check) => (
+                <tr key={check.code}>
+                  <td><code>{check.code}</code></td>
+                  <td>{check.title}</td>
+                  <td>
+                    <span className={`outcome-badge outcome-${check.status}`}>
+                      {(check.status || "unknown").replaceAll("_", " ")}
+                    </span>
+                  </td>
+                  <td>{check.finding_count}</td>
+                  <td>{check.reason || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
   );
 }
 

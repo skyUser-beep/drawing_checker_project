@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .ai.dimension_parser import REVIEW_CONFIDENCE
+from .check_outcomes import collect_check_outcomes
 from .engine import SUPPORTED, load_config, verify
 from .extractor import extract
 from .history import HistoryDB
@@ -147,14 +148,15 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                     raise HTTPException(413, f"File is larger than {MAX_UPLOAD_MB} MB.")
                 handle.write(chunk)
         try:
-            data, findings, n_refs = verify(
-                path,
-                category,
-                cfg,
-                hist_path if use_history else None,
-                image_kind=image_kind,
-                previous=previous_path,
-            )
+            with collect_check_outcomes() as outcome_collector:
+                data, findings, n_refs = verify(
+                    path,
+                    category,
+                    cfg,
+                    hist_path if use_history else None,
+                    image_kind=image_kind,
+                    previous=previous_path,
+                )
         except Exception as exc:
             raise HTTPException(400, str(exc))
         finally:
@@ -168,6 +170,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         run_id = store.save_run(
             name, category, findings, source, image_kind=image_kind
         )
+        check_outcomes = outcome_collector.build(data, findings, cfg, category)
         status, message = validation_of(data)
         cache_path(run_id).write_text(json.dumps({
             "preview": build_preview(data, findings),
@@ -176,6 +179,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             "image_kind": data.image_kind,
             "n_refs": n_refs, "notes": data.notes,
             "validation": {"status": status, "message": message},
+            "check_outcomes": check_outcomes,
         }), encoding="utf-8")
         return {"id": run_id, "image_kind": image_kind}
 
@@ -199,7 +203,9 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         path = cache_path(run_id)
         extra = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
             "preview": {"type": "none", "content": ""}, "image": None, "title_block": {}, "units": "",
-            "source_type": "", "n_refs": 0, "notes": [], "validation": {"status": "not_checked", "message": ""}}
+            "source_type": "", "n_refs": 0, "notes": [], "validation": {"status": "not_checked", "message": ""},
+            "check_outcomes": None}
+        extra.setdefault("check_outcomes", None)
         return {"id": run["id"], "filename": run["filename"], "category": run["category"],
                 "created": run["created"], "signoff": run["signoff"],
                 "signed_at": run["signed_at"], "image_kind": run["image_kind"],
@@ -251,8 +257,9 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         if not os.path.isfile(run["source"]):
             raise HTTPException(410, "The source file for this run is no longer available.")
         try:
-            data, findings, n_refs = verify(run["source"], run["category"], cfg,
-                                            hist_path, confirmed_by=engineer)
+            with collect_check_outcomes() as outcome_collector:
+                data, findings, n_refs = verify(run["source"], run["category"], cfg,
+                                                hist_path, confirmed_by=engineer)
         except Exception as exc:
             raise HTTPException(400, str(exc))
         store.apply_remembered(run["filename"], findings)
@@ -260,12 +267,14 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                           (json.dumps([f.to_dict() for f in findings]), run_id))
         store.con.commit()
         status, message = validation_of(data)
+        check_outcomes = outcome_collector.build(data, findings, cfg, run["category"])
         path.write_text(json.dumps({
             "preview": build_preview(data, findings),
             "image": image_overlay(data, findings),
             "title_block": data.title_block, "units": data.units, "source_type": data.source,
             "image_kind": data.image_kind, "n_refs": n_refs, "notes": data.notes,
             "validation": {"status": status, "message": message},
+            "check_outcomes": check_outcomes,
         }), encoding="utf-8")
         return {"id": run_id, "validation": status, "counts": counts([f.to_dict() for f in findings])}
 

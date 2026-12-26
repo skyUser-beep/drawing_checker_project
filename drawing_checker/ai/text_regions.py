@@ -81,16 +81,9 @@ def recognize_regions(image, pytesseract, output, min_confidence=45.0):
         if not pieces:
             continue
         text = " ".join(p[0] for p in pieces)
-        confidence = sum(p[1] for p in pieces) / len(pieces)
+        confidence = min(p[1] for p in pieces)
         # Drop the single-stroke junk produced by arrowheads and dimension ticks.
         if not re.search(r"\d", text) or len(re.sub(r"\W", "", text)) < 2:
             continue
-        if confidence < min_confidence:
-            # Whitelisted single-line reads often report confidence 0. Keep plain numbers, but at a
-            # deliberately low confidence so the finding is flagged for manual review.
-            text = text.lstrip("-+ ")
-            if not re.fullmatch(r"\d+(?:\.\d+)?", text):
-                continue
-            confidence = 35.0
         words.append({"text": text, "conf": confidence, "x0": x0, "y0": y0, "x1": x1, "y1": y1})
     return words

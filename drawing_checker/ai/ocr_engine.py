@@ -37,11 +37,12 @@ _MIN_WORD_CONFIDENCE = 25.0
 
 # Tesseract often reads the diameter symbol as one of these glyphs before a number.
 _DIAMETER_MISREAD = re.compile(r"(?<![\w.])[@Â©Â®Î˜Î¸âŠ˜âˆ…](?=\s?\.?\d)")
-# "05.90" is not a number anyone writes: a leading 0 glued to a non-zero digit and a decimal point
-# is the diameter symbol (Ã˜) misread as zero.
+# A leading zero can be a diameter-symbol misread; the parser marks the repair for review.
 _ZERO_FOR_DIAMETER = re.compile(r"(?<![\w.])0(?=[1-9]\d*\.\d)")
 # "B.406": a letter glued to a decimal point is the diameter symbol, not a part code.
 _B_FOR_DIAMETER = re.compile(r"(?<![\w.])B(?=\.\d)")
+# Older normalized values may already contain the mojibake form of the diameter symbol.
+_LEGACY_DIAMETER = re.compile(r"(?<![\w.])\u00C3(?:\u02DC|\u00B8)(?=\s?\.?\d)")
 # ".250-20 UNC-2B" read as "-250-20 UNC-2B": the decimal point became a dash.
 _DASH_FOR_POINT = re.compile(r"(?<![\w.])[-\u2013]\s?(?=\d{3}-\d{2}\s*UN[CF])", re.IGNORECASE)
 
@@ -72,8 +73,13 @@ def _tesseract():
 
 def normalize_ocr_text(text):
     """Repair systematic OCR misreads without changing real content."""
-    text = _ZERO_FOR_DIAMETER.sub("Ã˜", _DIAMETER_MISREAD.sub("Ã˜", text))
-    text = _DASH_FOR_POINT.sub(".", _B_FOR_DIAMETER.sub("Ã˜", text))
+    diameter = "\u00D8"
+    text = _LEGACY_DIAMETER.sub(diameter, text)
+    text = _ZERO_FOR_DIAMETER.sub(diameter, _DIAMETER_MISREAD.sub(diameter, text))
+    text = _DASH_FOR_POINT.sub(".", _B_FOR_DIAMETER.sub(diameter, text))
+    text = re.sub(r"(?<![\w.])\.\s+(?=\d)", ".", text)
+    text = re.sub(r"(?<=\d)\s+\.(?=\s*\d)", ".", text)
+    text = re.sub(r"(?<=\d)\.\s+(?=\d)", ".", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
@@ -127,15 +133,17 @@ def _recognize_single(image, min_side, max_side):
     recognized = []
     for line in lines.values():
         words = sorted(line["words"])
-        text = normalize_ocr_text(" ".join(word for _, word in words))
+        raw_text = " ".join(word for _, word in words)
+        text = normalize_ocr_text(raw_text)
         if text:
-            confidence = sum(line["confidences"]) / len(line["confidences"]) / 100
+            confidence = min(line["confidences"]) / 100
             recognized.append(
                 TextInfo(
                     text=text,
                     pos=(line["left"], line["top"]),
                     confidence=max(0.0, min(1.0, confidence)),
                     bbox=(line["left"], line["top"], line["right"], line["bottom"]),
+                    raw_text=raw_text,
                 )
             )
     return recognized
@@ -226,15 +234,16 @@ def _build_lines(words):
 
     recognized = []
     for group in lines:
-        text = normalize_ocr_text(" ".join(w["text"] for w in group))
+        raw_text = " ".join(w["text"] for w in group)
+        text = normalize_ocr_text(raw_text)
         if not text:
             continue
         x0, y0 = min(w["x0"] for w in group), min(w["y0"] for w in group)
         x1, y1 = max(w["x1"] for w in group), max(w["y1"] for w in group)
-        confidence = sum(w["conf"] for w in group) / len(group) / 100
+        confidence = min(w["conf"] for w in group) / 100
         recognized.append(TextInfo(text=text, pos=(x0, y0),
                                    confidence=max(0.0, min(1.0, confidence)),
-                                   bbox=(x0, y0, x1, y1)))
+                                   bbox=(x0, y0, x1, y1), raw_text=raw_text))
     recognized.sort(key=lambda t: (round(t.pos[1] / 10), t.pos[0]))
     return recognized
 

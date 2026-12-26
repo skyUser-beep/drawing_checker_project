@@ -11,6 +11,7 @@ from .tolerance_checks import run_tolerance_checks
 from .note_checks import run_note_checks
 from .revision import compare_revisions, resolve_previous, revision_features
 from .geometry import run_geometry
+from .check_outcomes import record_check_group, record_check_outcome
 from .history import HistoryDB, compare_history
 from .models import Finding
 from .ai.dimension_parser import REVIEW_CONFIDENCE
@@ -127,8 +128,11 @@ def verify(
     # Run the long-standing deterministic checks first, then add only the
     # relevant CAD or raster evidence for this input source.
     findings = run_rules(data, cfg, category)
+    record_check_group("rules", findings)
     if data.source == "dxf":
-        findings += run_geometry(data, cfg, category)
+        geometry_findings = run_geometry(data, cfg, category)
+        findings += geometry_findings
+        record_check_group("geometry", geometry_findings)
         # Native dimension integrity checks use CAD definition points and
         # never infer missing design intent from geometry alone.
         findings += run_dimension_intelligence(data, cfg)
@@ -137,10 +141,16 @@ def verify(
         findings += run_hole_pattern_intelligence(data, cfg)
         findings += run_tolerance_intelligence(data, cfg)
         # Completeness of the dimensioning (overall size, radii, angles, chains, hole quantity/position).
-        findings += run_dimension_checks(data, cfg, category)
+        dimension_findings = run_dimension_checks(data, cfg, category)
+        findings += dimension_findings
+        record_check_group("dimensions", dimension_findings)
     if data.source in ("dxf", "pdf"):      # these read drawing text, which CAD and text PDFs provide
-        findings += run_tolerance_checks(data, cfg, category)
-        findings += run_note_checks(data, cfg, category)
+        tolerance_findings = run_tolerance_checks(data, cfg, category)
+        findings += tolerance_findings
+        record_check_group("tolerances", tolerance_findings)
+        note_findings = run_note_checks(data, cfg, category)
+        findings += note_findings
+        record_check_group("notes", note_findings)
 
     # G025: dimension entities skipped during extraction
     if data.source == "dxf":
@@ -165,6 +175,7 @@ def verify(
                     "the skipped dimension entities."
                 ),
             ))
+        record_check_outcome("G025", 1 if skipped_dimensions else 0)
 
     for n in data.notes:
         if n.startswith(("PDF input", "Image input", "Scanned", "OCR")):
@@ -178,19 +189,32 @@ def verify(
 
     for index, dimension in enumerate(data.dimension_predictions, 1):
         low_confidence = (
-            dimension.confidence is None
+            dimension.needs_review
+            or dimension.confidence is None
             or dimension.confidence < REVIEW_CONFIDENCE
         )
         confidence_evidence = (
             f"confidence={dimension.confidence:.2f}"
             if dimension.confidence is not None else "confidence unavailable"
         )
+        if dimension.needs_review:
+            confidence_evidence += "; parser marked the reading for manual review"
+        nominal_text = dimension.value_text or f"{dimension.value:g}"
+        tolerance_text = ""
+        if dimension.tolerance_upper is not None or dimension.tolerance_lower is not None:
+            deviations = [
+                f"{value:+g}" for value in
+                (dimension.tolerance_upper, dimension.tolerance_lower)
+                if value is not None
+            ]
+            tolerance_text = f" with tolerance {'/'.join(deviations)}"
         findings.append(Finding(
             "SUGGESTION",
             "AI001",
             "Dimension needs manual review" if low_confidence else "AI dimension candidate",
-            f"OCR read '{dimension.raw_text}' as {dimension.value:g} "
-            f"{dimension.unit or 'units'} ({dimension.dtype}); verify the text and its drawing context.",
+            f"OCR read '{dimension.raw_text}' as {nominal_text} "
+            f"{dimension.unit or 'units'} ({dimension.dtype}){tolerance_text}; "
+            f"verify the text and its drawing context.",
             location=dimension.location,
             evidence=confidence_evidence,
             confidence=dimension.confidence,

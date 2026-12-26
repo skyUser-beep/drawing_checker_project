@@ -8,11 +8,15 @@ from ..models import DimensionPrediction
 
 REVIEW_CONFIDENCE = 0.65
 _VALUE = r"(?:\d+(?:\.\d*)?|\.\d+)"
+_TOLERANCE = (
+    rf"(?:(?:±|\+/-)\s*{_VALUE}|"
+    rf"[+\-\u2212]\s*{_VALUE}(?:\s*(?:/\s*|\s+)[+\-\u2212]\s*{_VALUE})?)"
+)
 _DIMENSION = re.compile(
     rf"(?<![A-Za-z0-9.])"
-    rf"(?P<marker>Ã˜|Ø|⌀|%%c|DIA\.?|φ|R|RAD\.?)?\s*"
+    rf"(?P<marker>\u00C3\u02DC|Ø|ø|⌀|%%c|DIA\.?|φ|R|RAD\.?)?\s*"
     rf"(?P<value>{_VALUE})"
-    rf"(?:\s*(?P<tolerance>(?:(?:±|\+/-)\s*{_VALUE}|[+-]\s*{_VALUE}(?:\s*[+-]\s*{_VALUE})?)))?"
+    rf"(?:\s*(?P<tolerance>{_TOLERANCE}))?"
     rf"\s*(?P<angle>°|DEG(?:REES)?)?"
     rf"\s*(?P<unit>mm|cm|in(?:ches?)?|\"|')?"
     rf"(?![A-Za-z0-9.]|/\s*{_VALUE})",
@@ -38,6 +42,36 @@ _INCHES = re.compile(
     re.IGNORECASE,
 )
 _COUNT_PREFIX = re.compile(r"\d+(?:\.\d+)?\s*[xX]\s*$")
+_TOLERANCE_ONLY_PREFIX = re.compile(r"\s*(?:±|\+/-|[+\-\u2212])\s*$")
+_INCOMPLETE_TOLERANCE = re.compile(
+    r"^\s*(?:(?:±|[+\-\u2212])\s*(?:/\s*[+\-\u2212]?)?|/\s*[+\-\u2212]?)\s*$"
+)
+_TOLERANCE_NOTE = re.compile(r"^\s*(?:GENERAL\s+)?TOLERANCES?\s*[:=]", re.IGNORECASE)
+_ANGLE_TOLERANCE_NOTE = re.compile(
+    r"^\s*ANGLES?\s*[:=]\s*(?:±|\+/-|[+\-\u2212])", re.IGNORECASE
+)
+
+
+def _parse_tolerance(tolerance_text):
+    """Return the legacy magnitude and signed upper/lower deviations."""
+    if not tolerance_text:
+        return None, None, None
+    symmetric = re.fullmatch(r"(?:±|\+/-)\s*(" + _VALUE + r")", tolerance_text.strip())
+    if symmetric:
+        magnitude = float(symmetric.group(1))
+        return magnitude, magnitude, -magnitude
+
+    deviations = re.findall(r"([+\-\u2212])\s*(" + _VALUE + r")", tolerance_text)
+    if not deviations:
+        return None, None, None
+    upper = lower = None
+    for sign, value in deviations:
+        amount = float(value)
+        if sign == "+":
+            upper = amount
+        else:
+            lower = -amount
+    return abs(float(deviations[0][1])), upper, lower
 
 
 def _unit(value, default_unit):
@@ -70,7 +104,14 @@ def parse_dimensions(texts, default_unit=None):
     predictions = []
     for text_info in texts:
         text = text_info.text
-        if _NON_DIMENSION_LINE.search(text) or _GENERAL_TOLERANCE.search(text):
+        original_text = text_info.raw_text if text_info.raw_text is not None else text
+        normalization_changed = original_text != text
+        if (
+            _NON_DIMENSION_LINE.search(text)
+            or _GENERAL_TOLERANCE.search(text)
+            or _TOLERANCE_NOTE.search(text)
+            or _ANGLE_TOLERANCE_NOTE.search(text)
+        ):
             continue
         for match in _DIMENSION.finditer(text):
             marker = (match.group("marker") or "").upper()
@@ -78,6 +119,9 @@ def parse_dimensions(texts, default_unit=None):
             unit_text = match.group("unit")
             tolerance_text = match.group("tolerance")
             prefix = text[:match.start()]
+            suffix = text[match.end():]
+            if _TOLERANCE_ONLY_PREFIX.fullmatch(prefix) or _INCOMPLETE_TOLERANCE.fullmatch(suffix):
+                continue
             if _COUNT_PREFIX.search(prefix) and not marker and not unit_text and not angle:
                 continue
             # A bare number is accepted only when the whole line is numeric;
@@ -85,7 +129,7 @@ def parse_dimensions(texts, default_unit=None):
             if not (marker or angle or unit_text or tolerance_text):
                 if not re.fullmatch(r"[\s\d.,+-]+", text):
                     continue
-            if marker in ("Ã˜", "Ø", "⌀", "%%C", "DIA.", "DIA", "Φ"):
+            if marker.upper() in ("\u00C3\u02DC", "Ø", "⌀", "%%C", "DIA.", "DIA", "Φ"):
                 dtype = "diameter"
             elif marker in ("R", "RAD.", "RAD"):
                 dtype = "radius"
@@ -108,22 +152,27 @@ def parse_dimensions(texts, default_unit=None):
                 and "." not in match.group("value")
             ):
                 continue
-            tolerance_value = (
-                re.search(_VALUE, tolerance_text).group(0)
-                if tolerance_text is not None else None
-            )
+            tolerance, tolerance_upper, tolerance_lower = _parse_tolerance(tolerance_text)
+            value = float(match.group("value"))
+            if not math.isfinite(value) or any(
+                item is not None and not math.isfinite(item)
+                for item in (tolerance, tolerance_upper, tolerance_lower)
+            ):
+                continue
             predictions.append(
                 DimensionPrediction(
-                    value=float(match.group("value")),
+                    value=value,
                     unit=unit,
                     dtype=dtype,
-                    raw_text=text.strip(),
+                    raw_text=original_text,
                     confidence=text_info.confidence,
                     location=location,
                     bbox=bbox,
-                    tolerance=(
-                        float(tolerance_value) if tolerance_value is not None else None
-                    ),
+                    tolerance=tolerance,
+                    value_text=match.group("value"),
+                    tolerance_upper=tolerance_upper,
+                    tolerance_lower=tolerance_lower,
+                    needs_review=normalization_changed,
                 )
             )
     return _deduplicate_dimension_predictions(
@@ -153,6 +202,8 @@ def _deduplicate_dimension_predictions(predictions):
             ) != (
                 round(second.tolerance, 6) if second.tolerance is not None else None
             )
+            or first.tolerance_upper != second.tolerance_upper
+            or first.tolerance_lower != second.tolerance_lower
         ):
             return False
 
@@ -188,7 +239,6 @@ def _deduplicate_dimension_predictions(predictions):
     return unique
 
 
-_LEADING_DOT_DIAMETER = re.compile(r"(?:\u00C3\u02DC|\u00D8|\u2300|\u03C6)\s*\.\d", re.IGNORECASE)
 _SINGLE_DIGIT_THREE_DECIMALS = re.compile(r"\d\.\d{3}")
 
 
@@ -197,12 +247,12 @@ def _flag_possible_diameter_misreads(predictions):
 
     OCR often reads the diameter symbol as a digit (``Ø.281`` -> ``6.281``). A bare single-digit,
     three-decimal value cannot be told apart from a real ``6.281`` by text alone. When the same
-    drawing consistently writes diameters with a leading decimal point, such values are capped
-    below the review threshold instead of being presented as confident candidates.
+    drawing consistently writes diameters with a leading decimal point, such values are marked for
+    manual review instead of being presented as confirmed candidates.
     """
     styled = sum(
         1 for p in predictions
-        if p.dtype == "diameter" and _LEADING_DOT_DIAMETER.match(p.raw_text)
+        if p.dtype == "diameter" and (p.value_text or "").startswith(".")
     )
     if styled < 2:
         return predictions
@@ -210,10 +260,8 @@ def _flag_possible_diameter_misreads(predictions):
     for p in predictions:
         suspicious = (
             p.dtype == "linear"
-            and _SINGLE_DIGIT_THREE_DECIMALS.fullmatch(p.raw_text)
-            and (p.confidence is None or p.confidence >= REVIEW_CONFIDENCE)
+            and _SINGLE_DIGIT_THREE_DECIMALS.fullmatch(p.value_text or "")
+            and p.raw_text.strip() == p.value_text
         )
-        result.append(
-            dataclasses.replace(p, confidence=REVIEW_CONFIDENCE - 0.1) if suspicious else p
-        )
+        result.append(dataclasses.replace(p, needs_review=True) if suspicious else p)
     return result
