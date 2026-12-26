@@ -70,7 +70,7 @@ def image_overlay(data, findings):
         position = int(number) - 1
         if kind in ("AI001", "AI003") and 0 <= position < len(data.dimension_predictions):
             prediction = data.dimension_predictions[position]
-            low = prediction.confidence is not None and prediction.confidence < REVIEW_CONFIDENCE
+            low = prediction.confidence is None or prediction.confidence < REVIEW_CONFIDENCE
             markers.append({"finding": index, "bbox": prediction.bbox, "kind": "dimension", "low": low})
         elif kind == "AI002" and 0 <= position < len(data.symbol_predictions):
             markers.append({"finding": index, "bbox": data.symbol_predictions[position]["bbox"],

@@ -178,8 +178,8 @@ def verify(
 
     for index, dimension in enumerate(data.dimension_predictions, 1):
         low_confidence = (
-            dimension.confidence is not None
-            and dimension.confidence < REVIEW_CONFIDENCE
+            dimension.confidence is None
+            or dimension.confidence < REVIEW_CONFIDENCE
         )
         confidence_evidence = (
             f"confidence={dimension.confidence:.2f}"
