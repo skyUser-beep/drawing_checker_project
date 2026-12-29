@@ -375,7 +375,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as handle:
             shutil.copyfileobj(file.file, handle)
         try:
-            HistoryDB(hist_path).add(drawing_id.strip(), category, extract(handle.name, cfg["outline_layers"]))
+            HistoryDB(hist_path).add(drawing_id.strip(), category, extract(handle.name, cfg["outline_layers"]), cfg=cfg,)
         except Exception as exc:
             raise HTTPException(400, f"Could not read DXF: {exc}")
         finally:

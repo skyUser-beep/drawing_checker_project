@@ -287,12 +287,36 @@ def verify(
 
     n_refs = 0
     if db_path and data.source == "dxf":
-        h, n_refs = compare_history(data, cfg, category, HistoryDB(db_path))
-        findings += h
+        history_db = HistoryDB(db_path)
+        try:
+            h, n_refs = compare_history(data, cfg, category, history_db)
+            findings += h
+        finally:
+            history_db.con.close()
     if previous is not None and data.source == "dxf":
-        from .history import HistoryDB as _HistoryDB
-        _label, old_features = resolve_previous(previous, cfg, _HistoryDB(db_path) if db_path else None)
-        findings += compare_revisions(old_features, revision_features(data), cfg)
+        if isinstance(previous, str) and previous.startswith("saved:"):
+            if not db_path:
+                raise ValueError(
+                    "db_path is required to compare with a saved revision."
+                )
+                
+            revision_db = HistoryDB(db_path)
+            try:
+                _label, old_features = resolve_previous(
+                    previous, cfg, revision_db
+                )
+            finally:
+                revision_db.con.close()
+        else:
+            _label, old_features = resolve_previous(
+                previous, cfg, None
+            )
+            
+        findings += compare_revisions(
+            old_features,
+            revision_features(data),
+            cfg,
+        )
 
     findings.sort(key=lambda f: ORDER[f.severity])
     return data, findings, n_refs

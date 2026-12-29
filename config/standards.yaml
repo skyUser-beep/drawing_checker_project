@@ -49,6 +49,23 @@ categories:
 angle_tolerance_degrees: 1.0     # edges within this angle of 0/90 degrees count as orthogonal (D003)
 max_tolerance_ratio: 0.5         # T002: tolerance >= 50% of the dimension is suspicious
 
+# Phase 1 checks are enabled by default; omit this section to preserve legacy behavior.
+phase1_checks:
+  overall_size: true
+  arc_radius: true
+  angular_dimension: true
+  dimension_chain: true
+  hole_diameter: true
+  hole_quantity: true
+  hole_position: true
+  thread_specification: true
+  thread_depth: true
+  thread_class: true
+  counterbore_diameter: true
+  counterbore_depth: true
+  countersink_diameter: true
+  countersink_angle: true
+
 # ISO 2768-1 permissible deviations (+/-, mm) for linear dimensions, used by T004 for metric drawings.
 # These values were entered from the standard's table; VERIFY them against your copy before relying on T004.
 iso2768_linear:

@@ -112,7 +112,7 @@ def main(argv=None):
 
         elif args.cmd == "add-approved":
             cfg = load_config(args.config)
-            HistoryDB(args.db).add(args.id, args.category, extract(args.file, cfg["outline_layers"]))
+            HistoryDB(args.db).add(args.id, args.category, extract(args.file, cfg["outline_layers"]), cfg=cfg,)
             print(f"Added {args.id} to {args.db}")
 
         elif args.cmd == "add-folder":
@@ -120,7 +120,7 @@ def main(argv=None):
             db, n = HistoryDB(args.db), 0
             for f in sorted(glob.glob(os.path.join(args.folder, "*.dxf"))):
                 db.add(os.path.splitext(os.path.basename(f))[0], args.category,
-                       extract(f, cfg["outline_layers"])); n += 1
+                       extract(f, cfg["outline_layers"]), cfg=cfg,); n += 1
             print(f"Added {n} drawings to {args.db}")
 
         elif args.cmd == "check":

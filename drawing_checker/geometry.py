@@ -1814,7 +1814,8 @@ def run_geometry(data, cfg, category):
     # A diameter/radius dimension is linked to a circle by POSITION.
     text_dias = _stated_diameters(data)
 
-    for c in data.circles:
+    check_settings = cfg.get("phase1_checks") or {}
+    for c in (data.circles if check_settings.get("hole_diameter", True) else ()):
         has_dim = False
 
         for d in data.dims:

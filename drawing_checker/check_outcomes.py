@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .ai.text_blocks import callout_blocks
 from .dimension_checks import _QUANTITY
+from .models import TextInfo
 from .tolerance_checks import (
     _DANGLING_PM,
     _GENERAL_SCALAR,
@@ -34,6 +35,9 @@ _RULE_CODES = {
     "R009": "Counterbore depth callout",
     "R010": "Countersink angle callout",
     "R011": "Title block detection",
+    "R012": "Counterbore diameter callout",
+    "R013": "Countersink diameter callout",
+    "R014": "Thread designation",
 }
 
 _GEOMETRY_CODES = {
@@ -116,10 +120,24 @@ _POLYLINE_BULGE_UNSUPPORTED = {
 _POLYLINE_CODES = {"G006", "G011"} | {
     f"G{code:03d}" for code in range(26, 43)
 }
-_THREAD_CALLOUT = re.compile(r"\bM\d+(\.\d+)?(x[\d.]+)?\b|UNC|UNF", re.IGNORECASE)
+_THREAD_CALLOUT = re.compile(
+    r"\bM\d+(?:\.\d+)?(?:\s*[xX]\s*\d+(?:\.\d+)?)?\b|"
+    r"\b(?:UNC|UNF|UNEF)\b|\bTAP(?:PED)?\b|\bTHREADED?\s+HOLE\b",
+    re.IGNORECASE,
+)
+_THREAD_DESIGNATION = re.compile(
+    r"\bM\d+(?:\.\d+)?(?:\s*[xX]\s*\d+(?:\.\d+)?)?\b|"
+    r"\b(?:\d+\s*/\s*\d+|\d+(?:\.\d+)?)\s*-\s*\d+\s*(?:UNC|UNF|UNEF)\b",
+    re.IGNORECASE,
+)
+_THREAD_MARKER = re.compile(r"\bTAP(?:PED)?\b|\bTHREADED?\s+HOLE\b", re.IGNORECASE)
 _EXTERNAL_THREAD_CLASS = re.compile(r"\b[123]A\b", re.IGNORECASE)
-_COUNTERBORE = re.compile(r"\bC\s?BORE\b|\bCOUNTER\s?BORE\b", re.IGNORECASE)
-_COUNTERSINK = re.compile(r"\bCSK\b|\bC\s?SINK\b|\bCOUNTER\s?SINK\b", re.IGNORECASE)
+_COUNTERBORE = re.compile(
+    r"\b(?:C\s*['’]?\s*BORE|COUNTER\s*BORE|CB)\b", re.IGNORECASE
+)
+_COUNTERSINK = re.compile(
+    r"\b(?:CSK|C\s*['’]?\s*SINK|COUNTER\s*SINK)\b", re.IGNORECASE
+)
 
 
 @contextmanager
@@ -268,11 +286,38 @@ class CheckOutcomeCollector:
             "R004": (bool(cat.get("require_surface_finish")), "This category does not require a surface-finish note."),
             "R005": (bool(cat.get("require_heat_treatment")), "This category does not require a heat-treatment note."),
             "R006": (data.source == "dxf", "The no-dimensions check applies only to DXF drawings."),
-            "R007": (self._has_callout(data, _THREAD_CALLOUT, _EXTERNAL_THREAD_CLASS), "No thread callout requiring a depth check was found."),
+            "R007": (
+                bool((cfg.get("phase1_checks") or {}).get("thread_depth", True))
+                and self._has_callout(data, _THREAD_CALLOUT, _EXTERNAL_THREAD_CLASS),
+                "No enabled thread callout requiring a depth check was found.",
+            ),
             "R008": (bool(cat.get("require_gdt")) and data.source == "dxf", "GD&T is not required for this source/category."),
-            "R009": (self._has_callout(data, _COUNTERBORE, require_number=True), "No counterbore callout requiring a depth check was found."),
-            "R010": (self._has_callout(data, _COUNTERSINK, require_number=True), "No countersink callout requiring an angle check was found."),
+            "R009": (
+                bool((cfg.get("phase1_checks") or {}).get("counterbore_depth", True))
+                and self._has_callout(data, _COUNTERBORE),
+                "No enabled counterbore callout requiring a depth check was found.",
+            ),
+            "R010": (
+                bool((cfg.get("phase1_checks") or {}).get("countersink_angle", True))
+                and self._has_callout(data, _COUNTERSINK),
+                "No enabled countersink callout requiring an angle check was found.",
+            ),
             "R011": (image_without_title, "The title-block fallback check applies only when no title fields were read from an image or PDF."),
+            "R012": (
+                bool((cfg.get("phase1_checks") or {}).get("counterbore_diameter", True))
+                and self._has_callout(data, _COUNTERBORE),
+                "No enabled counterbore callout was found.",
+            ),
+            "R013": (
+                bool((cfg.get("phase1_checks") or {}).get("countersink_diameter", True))
+                and self._has_callout(data, _COUNTERSINK),
+                "No enabled countersink callout was found.",
+            ),
+            "R014": (
+                bool((cfg.get("phase1_checks") or {}).get("thread_specification", True))
+                and self._has_callout(data, _THREAD_MARKER, _THREAD_DESIGNATION),
+                "No enabled threaded-hole callout without a designation was found.",
+            ),
         }
 
         specs = [
@@ -328,7 +373,7 @@ class CheckOutcomeCollector:
         texts = data.texts
         bbox = data.bbox
         eligible = {
-            "G001": bool(circles),
+            "G001": bool(circles) and bool((cfg.get("phase1_checks") or {}).get("hole_diameter", True)),
             "G002": any(d.text_override and d.measurement is not None for d in dims),
             "G003": sum(bool(d.key_points and len(d.key_points) >= 2) for d in dims) >= 2,
             "G004": bool(cat.get("min_edge_distance_factor") and bbox and circles),
@@ -419,7 +464,6 @@ class CheckOutcomeCollector:
             d for d in dims
             if d.dtype == "linear" and d.key_points and len(d.key_points) >= 3 and d.angle is not None
         ]
-        has_angular_dim = any(d.dtype == "angular" for d in dims)
         has_quantity = any(
             _QUANTITY.search(text.replace("<>", ""))
             for text in (
@@ -432,20 +476,25 @@ class CheckOutcomeCollector:
         )
         specs = [
             ("dimensions", "D001", _DIMENSION_CODES["D001"],
-             bool(bbox and dims and ((bbox[2] - bbox[0]) > 1e-6 or (bbox[3] - bbox[1]) > 1e-6)),
-             "A valid outline extent and at least one dimension are required.", None),
-            ("dimensions", "D002", _DIMENSION_CODES["D002"], bool(arcs),
+             bool((cfg.get("phase1_checks") or {}).get("overall_size", True))
+             and bool(bbox and ((bbox[2] - bbox[0]) > 1e-6 or (bbox[3] - bbox[1]) > 1e-6)),
+             "A valid outline extent is required, or this check is disabled.", None),
+            ("dimensions", "D002", _DIMENSION_CODES["D002"],
+             bool((cfg.get("phase1_checks") or {}).get("arc_radius", True)) and bool(arcs),
              "No outline arcs were extracted.", None),
             ("dimensions", "D003", _DIMENSION_CODES["D003"],
-             bool(dims and not has_angular_dim and outline_segments),
-             "An angular dimension, missing outline, or missing dimensions makes this check inapplicable.",
+             bool((cfg.get("phase1_checks") or {}).get("angular_dimension", True)) and bool(outline_segments),
+             "No eligible outline segments were extracted, or this check is disabled.",
              "Curved polyline segments are excluded from the straight-edge review." if self._has_outline_bulges(data, outlines) else None),
-            ("dimensions", "D004", _DIMENSION_CODES["D004"], len(linear_candidates) >= 3,
+            ("dimensions", "D004", _DIMENSION_CODES["D004"],
+             bool((cfg.get("phase1_checks") or {}).get("dimension_chain", True)) and len(linear_candidates) >= 3,
              "Fewer than three candidate linear dimensions were extracted for a chain comparison.", None),
-            ("dimensions", "D005", _DIMENSION_CODES["D005"], has_quantity,
+            ("dimensions", "D005", _DIMENSION_CODES["D005"],
+             bool((cfg.get("phase1_checks") or {}).get("hole_quantity", True)) and has_quantity,
              "No hole-quantity callout was found.", None),
-            ("dimensions", "D006", _DIMENSION_CODES["D006"], bool(data.circles and dims),
-             "Hole-position checks require both circles and dimensions.", None),
+            ("dimensions", "D006", _DIMENSION_CODES["D006"],
+             bool((cfg.get("phase1_checks") or {}).get("hole_position", True)) and bool(data.circles),
+             "No circular features were extracted, or this check is disabled.", None),
         ]
         return specs
 
@@ -518,13 +567,22 @@ class CheckOutcomeCollector:
                 for rule in conditional
             )
             applicable = always_checked or triggered
+            if code == "M004" and not (cfg.get("phase1_checks") or {}).get("thread_class", True):
+                applicable = False
             reason = None if applicable else "No configured conditional note requirement was triggered."
             specs.append(("notes", code, title, applicable, reason, None))
         return specs
 
     @staticmethod
     def _has_callout(data, expression, exclusion=None, require_number=False):
-        for block, _ in callout_blocks(data.texts):
+        texts = list(data.texts)
+        for dim in data.dims:
+            text = dim.text_override
+            if not text or text.strip() in ("", "<>"):
+                text = dim.display_text
+            if text:
+                texts.append(TextInfo(text, dim.pos or (0.0, 0.0)))
+        for block, _ in callout_blocks(texts):
             flat = " ".join(block.split())
             if not expression.search(flat):
                 continue

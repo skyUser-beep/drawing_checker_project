@@ -1,5 +1,5 @@
 """Store approved drawing features and compare similar parts with SQLite."""
-import json, re, sqlite3
+import json, re, sqlite3, math
 from .models import Finding
 
 # Specifications a similar approved drawing may state (flag name -> regex over the drawing text).
@@ -12,19 +12,116 @@ _SPEC_LABELS = {
     "deburr": "a deburr / edge-break note",
 }
 
+def _circle_layout(data):
+    """Return normalized pairwise circle-center distances for similarity ranking."""
+    circles = getattr(data, "circles", []) or []
+    bbox = getattr(data, "bbox", None)
 
-def _spec_flags(data):
-    """Which specifications the drawing states, from its text (CAD text and dimension text)."""
-    from .engine import load_config              # imported here: engine imports this module
-    cfg = load_config()
-    text = "\n".join([t.text for t in data.texts]
-                     + [x for d in data.dims for x in (d.text_override, d.display_text) if x])
-    patterns = {"surface_finish": cfg["surface_finish_regex"], "heat_treatment": cfg["heat_treatment_regex"],
-                "general_tolerance": cfg["general_tolerance_regex"], "deburr": _DEBURR}
-    return {name: bool(re.search(rx, text, re.IGNORECASE)) for name, rx in patterns.items()}
+    if not bbox or len(circles) < 2:
+        return None
 
+    try:
+        xmin, ymin, xmax, ymax = map(float, bbox)
+        diagonal = ((xmax - xmin) ** 2 + (ymax - ymin) ** 2) ** 0.5
 
-def _features(data):
+        if not diagonal or not all(
+            math.isfinite(v) for v in (xmin, ymin, xmax, ymax, diagonal)
+        ):
+            return None
+
+        centers = []
+        for circle in circles:
+            center = getattr(circle, "center", None)
+            if not center or len(center) < 2:
+                continue
+
+            x, y = float(center[0]), float(center[1])
+            if math.isfinite(x) and math.isfinite(y):
+                centers.append((x, y))
+
+        if len(centers) < 2:
+            return None
+
+        distances = []
+        for i, (x1, y1) in enumerate(centers):
+            for x2, y2 in centers[i + 1:]:
+                distance = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+                distances.append(round(distance / diagonal, 5))
+
+        return sorted(distances)
+
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+def _spec_flags(data, cfg=None):
+    """Identify specifications using the supplied company configuration."""
+    if cfg is None:
+        from .engine import load_config
+        cfg = load_config()
+
+    text = "\n".join(
+        [t.text for t in data.texts]
+        + [
+            x for d in data.dims
+            for x in (d.text_override, d.display_text)
+            if x
+        ]
+    )
+
+    patterns = {
+        "surface_finish": cfg["surface_finish_regex"],
+        "heat_treatment": cfg["heat_treatment_regex"],
+        "general_tolerance": cfg["general_tolerance_regex"],
+        "deburr": _DEBURR,
+    }
+
+    return {
+        name: bool(re.search(rx, text, re.IGNORECASE))
+        for name, rx in patterns.items()
+    }
+
+def _circle_layout(data):
+    """Return normalized pairwise circle-center distances for similarity ranking."""
+    circles = getattr(data, "circles", []) or []
+    bbox = getattr(data, "bbox", None)
+
+    if not bbox or len(circles) < 2:
+        return None
+
+    try:
+        xmin, ymin, xmax, ymax = map(float, bbox)
+        diagonal = ((xmax - xmin) ** 2 + (ymax - ymin) ** 2) ** 0.5
+
+        if not diagonal or not all(
+            math.isfinite(v) for v in (xmin, ymin, xmax, ymax, diagonal)
+        ):
+            return None
+
+        centers = []
+        for circle in circles:
+            center = getattr(circle, "center", None)
+            if not center or len(center) < 2:
+                continue
+
+            x, y = float(center[0]), float(center[1])
+            if math.isfinite(x) and math.isfinite(y):
+                centers.append((x, y))
+
+        if len(centers) < 2:
+            return None
+
+        distances = []
+        for i, (x1, y1) in enumerate(centers):
+            for x2, y2 in centers[i + 1:]:
+                distance = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+                distances.append(round(distance / diagonal, 5))
+
+        return sorted(distances)
+
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+def _features(data, cfg=None):
     """Reduce extracted CAD data to units, size, hole-diameter, and material features."""
     w = h = 0.0
     if data.bbox:
@@ -37,8 +134,9 @@ def _features(data):
         # These are circular-entity counts, not guaranteed hole counts. Older
         # database rows remain readable because comparison treats this field as optional.
         "hole_count": len(data.circles),
+        "circle_layout": _circle_layout(data),
         "material": (data.title_block.get("material") or "").strip().lower(),
-        "specs": _spec_flags(data),     # absent in records stored by older versions
+        "specs": _spec_flags(data, cfg),    # absent in records stored by older versions
     }
 
 
@@ -54,10 +152,10 @@ class HistoryDB:
             drawing_id TEXT, revision TEXT, features TEXT, saved_at REAL DEFAULT (strftime('%s','now')),
             PRIMARY KEY(drawing_id, revision))""")
 
-    def add(self, drawing_id, category, data, approved=True):
+    def add(self, drawing_id, category, data, approved=True, cfg=None):
         """Insert or replace a drawing's extracted features in the database."""
         self.con.execute("INSERT OR REPLACE INTO drawings VALUES(?,?,?,?)",
-                         (drawing_id, category, int(approved), json.dumps(_features(data))))
+                         (drawing_id, category, int(approved), json.dumps(_features(data, cfg))))
         self.con.commit()
 
     def save_revision(self, drawing_id, revision, features):
@@ -87,30 +185,66 @@ class HistoryDB:
         cur = self.con.execute("DELETE FROM drawings WHERE id=?", (drawing_id,))
         self.con.commit()
         return cur.rowcount > 0
-
+    
     def similar(self, category, feats, size_tol, k):
-        """Return the closest approved drawings within a relative size threshold."""
+        """Return approved drawings ranked by size and available circle layout."""
         rows = self.con.execute(
-            "SELECT id, features FROM drawings WHERE category=? AND approved=1", (category,)).fetchall()
+            "SELECT id, features FROM drawings WHERE category=? AND approved=1",
+            (category,),
+        ).fetchall()
+
         scored = []
-        for did, f in rows:
-            f = json.loads(f)
+
+        current_layout = feats.get("circle_layout")
+
+        for did, raw_features in rows:
+            f = json.loads(raw_features)
+
             if feats.get("units") and f.get("units") != feats["units"]:
                 continue
-            if not feats["w"] or not f["w"]:
-                continue
-            dw = abs(f["w"] - feats["w"]) / feats["w"]
-            dh = abs(f["h"] - feats["h"]) / max(feats["h"], 1e-9)
-            if dw <= size_tol and dh <= size_tol:
-                scored.append((dw + dh, did, f))
-        scored.sort(key=lambda x: x[0])
-        return [(d, f) for _, d, f in scored[:k]]
 
+            current_w = feats.get("w", 0)
+            current_h = feats.get("h", 0)
+            ref_w = f.get("w", 0)
+            ref_h = f.get("h", 0)
+
+            if not current_w or not current_h or not ref_w or not ref_h:
+                continue
+
+            dw = abs(ref_w - current_w) / current_w
+            dh = abs(ref_h - current_h) / current_h
+
+            if dw > size_tol or dh > size_tol:
+                continue
+
+            size_score = dw + dh
+            geometry_score = 0.0
+
+            reference_layout = f.get("circle_layout")
+
+            # Geometry is only an additional ranking signal.
+            # Missing geometry in either record keeps size-only compatibility.
+            if current_layout and reference_layout:
+                if len(current_layout) == len(reference_layout):
+                    geometry_score = sum(
+                        abs(a - b)
+                        for a, b in zip(current_layout, reference_layout)
+                    ) / max(len(current_layout), 1)
+                else:
+                    geometry_score = 1.0
+
+            total_score = size_score + geometry_score
+
+            scored.append((total_score, did, f))
+
+        scored.sort(key=lambda item: (item[0], item[1]))
+
+        return [(did, features) for _, did, features in scored[:k]]
 
 def compare_history(data, cfg, category, db):
     """Suggest review when similar approved drawings differ from the current part."""
     hc = cfg["history"]
-    feats = _features(data)
+    feats = _features(data, cfg)
     refs = db.similar(category, feats, hc["size_similarity"], hc["top_k"])
     if len(refs) < hc["min_refs"]:
         return [], len(refs)

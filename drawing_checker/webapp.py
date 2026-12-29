@@ -671,7 +671,7 @@ def create_app(data_dir=DATA_DIR):
 
         try:
             data = extract(temp_path, cfg["outline_layers"])
-            db.add(drawing_id, category, data)
+            db.add(drawing_id, category, data, cfg=cfg)
 
         except Exception as e:
             raise HTTPException(400, f"Could not read DXF: {e}")

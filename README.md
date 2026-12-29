@@ -53,11 +53,20 @@ The following checks are implemented in `drawing_checker/rules.py`. Severity is 
 | R006 | ERROR | A DXF contains no DIMENSION entities. |
 | R007 | WARNING | A recognized thread callout has no depth or through indication (external unified thread classes are excluded). |
 | R008 | WARNING | A category requiring GD&T has no feature-control-frame entity or recognized GD&T symbol in the extracted text. |
-| R009 | WARNING | A counterbore callout with a number has no depth or through indication. |
-| R010 | WARNING | A countersink callout with a number has no angle. |
+| R009 | WARNING | A counterbore callout has no depth or through indication. |
+| R010 | WARNING | A countersink callout has no angle. |
 | R011 | WARNING | For PDF or image input, none of the required title-block fields could be read; this replaces multiple identical missing-field errors. |
+| R012 | WARNING | A counterbore callout has no explicit diameter notation. |
+| R013 | WARNING | A countersink callout has no explicit diameter notation. |
+| R014 | WARNING | A tapped/threaded-hole callout has no supported thread size designation. |
 
 These are pattern- and extraction-based checks. A text match does not establish that the note is technically correct.
+
+### Dimension completeness checks
+
+The DXF-only dimension checks use D001–D006. D001 looks for overall X/Y size coverage; D002 suggests review only for outline arcs joined to straight outline geometry; D003 reviews substantial angled outline edges not otherwise located or annotated; D004 checks displayed linear chains against an overall value and accounts for explicit tolerances; D005 compares quantity callouts with same-diameter circles; and D006 suggests review when a circle center is not located by linear/aligned/ordinate definition points. Circular features are not proven to be holes from geometry alone, so uncertain cases remain suggestions or warnings for engineer review. G001 remains the only per-circle missing-diameter finding.
+
+Optional `phase1_checks` booleans in `config/standards.yaml` control these checks without changing old configuration files. Omitted values default to enabled. Use `match_tolerance` and `angle_tolerance_degrees` for the existing drawing-unit and angular matching thresholds.
 
 ### CAD geometry checks
 

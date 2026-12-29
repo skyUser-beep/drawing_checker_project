@@ -17,6 +17,14 @@ _QUANTITY = re.compile(r"(\d+)\s*[xX\u00d7]\s*(?:\u00d8|\u2300|%%c|DIA\.?|\u03c6
 _GENERAL_RADIUS_NOTE = re.compile(
     r"FILLET|RADII|ALL\s+(?:CORNERS|BENDS|EDGES)|TYP(?:ICAL)?\.?\s*R\s*\d|UNLESS.{0,60}\bR\s?\d", re.IGNORECASE)
 _PATTERN_NOTE = re.compile(r"PCD|BOLT\s+CIRCLE|EQ\.?\s*SP|EQUALLY\s+SPACED|BOLT\s+PATTERN|HOLE\s+PATTERN", re.IGNORECASE)
+_ANGLE_NOTE = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:°|DEG(?:REES)?\b)", re.IGNORECASE
+)
+
+
+def _check_enabled(cfg, name):
+    """Keep legacy configurations enabled unless a check is explicitly disabled."""
+    return (cfg.get("phase1_checks") or {}).get(name, True)
 
 
 def _tol(cfg, size=0.0):
@@ -32,10 +40,32 @@ def displayed_number(dim):
     """
     text = dim.text_override
     if text and text.strip() not in ("", "<>"):
-        match = _NUMBER.search(text.replace("<>", ""))
+        nominal_text = re.sub(
+            r"(?:±|\+/-)\s*\d*\.?\d+|"
+            r"[+\-−]\s*\d*\.?\d+(?:\s*(?:/\s*|\s+)[+\-−]\s*\d*\.?\d+)?",
+            "",
+            text.replace("<>", ""),
+        )
+        match = _NUMBER.search(nominal_text)
         if match:
             return float(match.group())
     return dim.measurement
+
+
+def _tolerance_bounds(dim):
+    """Return explicit dimension bounds; unknown CAD tolerance stays conservative."""
+    text = dim.text_override or ""
+    symmetric = re.search(r"(?:±|%%p|\+/-)\s*(\d+(?:\.\d*)?|\.\d+)", text)
+    if symmetric:
+        value = float(symmetric.group(1))
+        return -value, value, False
+    asymmetric = re.search(
+        r"\+\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:/\s*)?[-−]\s*(\d+(?:\.\d*)?|\.\d+)",
+        text,
+    )
+    if asymmetric:
+        return -float(asymmetric.group(2)), float(asymmetric.group(1)), False
+    return 0.0, 0.0, bool(dim.has_tolerance)
 
 
 def _measured_points(data):
@@ -54,6 +84,34 @@ def _is_located(point, points, tol):
     return x_ok, y_ok
 
 
+def _axis_span_covered(dims, axis, low, high, tolerance, angle_tolerance):
+    """Check whether measured straight-dimension intervals form a full axis chain."""
+    intervals = []
+    for dimension in dims:
+        if dimension.dtype not in ("linear", "aligned") or len(dimension.key_points) < 3:
+            continue
+        first, second = dimension.key_points[1:3]
+        dx, dy = second[0] - first[0], second[1] - first[1]
+        angle = math.degrees(math.atan2(dy, dx)) % 180
+        difference = min(abs(angle - axis), 180 - abs(angle - axis))
+        if difference > angle_tolerance:
+            continue
+        start, end = (first[0], second[0]) if axis == 0 else (first[1], second[1])
+        intervals.append(tuple(sorted((start, end))))
+
+    intervals.sort()
+    covered = low
+    for start, end in intervals:
+        if end < covered - tolerance:
+            continue
+        if start > covered + tolerance:
+            return False
+        covered = max(covered, end)
+        if covered >= high - tolerance:
+            return True
+    return False
+
+
 def _outline_layers(cfg):
     return {str(layer).upper() for layer in cfg.get("outline_layers", ["OUTLINE", "0", "VISIBLE"])}
 
@@ -70,18 +128,25 @@ def _cap(findings, limit, code, noun):
 #  D001
 def check_overall_size(data, cfg):
     """D001: the outline's overall length or height is not dimensioned."""
-    if not data.bbox or not data.dims:
+    if not data.bbox or not _check_enabled(cfg, "overall_size"):
         return []
     x0, y0, x1, y1 = data.bbox
     covering = [d.measurement for d in data.dims
                 if d.dtype in ("linear", "aligned", "diameter") and d.measurement is not None]
     covering += [d.measurement * 2 for d in data.dims if d.dtype == "radius" and d.measurement is not None]
     out = []
-    for name, size in (("length (X)", x1 - x0), ("height (Y)", y1 - y0)):
+    angle_tolerance = float(cfg.get("angle_tolerance_degrees", 1.0))
+    for name, size, axis, low, high in (
+        ("length (X)", x1 - x0, 0, x0, x1),
+        ("height (Y)", y1 - y0, 90, y0, y1),
+    ):
         if size <= 1e-6:
             continue
         tol = _tol(cfg, size)
-        if not any(abs(value - size) <= tol for value in covering):
+        if (
+            not any(abs(value - size) <= tol for value in covering)
+            and not _axis_span_covered(data.dims, axis, low, high, tol, angle_tolerance)
+        ):
             out.append(Finding(
                 "WARNING", "D001", "Overall size not dimensioned",
                 f"No dimension states the overall {name} of the outline ({size:g}).",
@@ -94,14 +159,46 @@ def check_overall_size(data, cfg):
 
 #  D002
 def check_arc_radii(data, cfg):
-    """D002: an outline arc has no radius or diameter dimension and no general radius note."""
+    """D002: an outline-connected arc may need a radius dimension or general radius note."""
     arcs = [a for a in data.arcs if a.layer.upper() in _outline_layers(cfg)]
-    if not arcs or any(_GENERAL_RADIUS_NOTE.search(t.text) for t in data.texts):
+    if not arcs or not _check_enabled(cfg, "arc_radius") or any(
+        _GENERAL_RADIUS_NOTE.search(t.text) for t in data.texts
+    ):
         return []
+    tolerance = max(float(cfg.get("match_tolerance", 0.01)), 1e-9)
+    segments = list(_segments(data, cfg))
+
+    def endpoint_is_connected(point, start, end):
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        length_squared = dx * dx + dy * dy
+        if length_squared <= 1e-18:
+            return math.dist(point, start) <= tolerance
+        fraction = max(0.0, min(1.0, (
+            (point[0] - start[0]) * dx + (point[1] - start[1]) * dy
+        ) / length_squared))
+        closest = (start[0] + fraction * dx, start[1] + fraction * dy)
+        return math.dist(point, closest) <= tolerance
+
     radii = [d.measurement for d in data.dims if d.dtype == "radius" and d.measurement is not None]
     diameters = [d.measurement for d in data.dims if d.dtype == "diameter" and d.measurement is not None]
     out, seen = [], set()
     for arc in arcs:
+        start_angle = math.radians(arc.start_angle)
+        end_angle = math.radians(arc.end_angle)
+        endpoints = (
+            (arc.center[0] + arc.radius * math.cos(start_angle),
+             arc.center[1] + arc.radius * math.sin(start_angle)),
+            (arc.center[0] + arc.radius * math.cos(end_angle),
+             arc.center[1] + arc.radius * math.sin(end_angle)),
+        )
+        # A standalone arc can be decorative or belong to another view. Only
+        # review arcs that visibly join the configured straight outline.
+        if not any(
+            endpoint_is_connected(point, start, end)
+            for point in endpoints
+            for start, end in segments
+        ):
+            continue
         key = round(arc.radius, 2)
         if key in seen:
             continue
@@ -110,10 +207,10 @@ def check_arc_radii(data, cfg):
         if any(abs(r - arc.radius) <= tol for r in radii) or any(abs(d - 2 * arc.radius) <= tol for d in diameters):
             continue
         out.append(Finding(
-            "WARNING", "D002", "Arc radius not dimensioned",
+            "SUGGESTION", "D002", "Arc radius may not be dimensioned",
             f"An arc of radius {arc.radius:g} has no radius or diameter dimension and no general radius note.",
             location=arc.center, evidence=f"radius={arc.radius:g}",
-            suggested_verification="Add a radius dimension or a general note such as 'ALL FILLETS R3'."))
+            suggested_verification="Confirm this connected arc is a functional rounded feature, then add a radius dimension or general radius note if required."))
     return _cap(out, 5, "D002", "undimensioned arcs")
 
 
@@ -136,20 +233,56 @@ def _segments(data, cfg):
 
 def check_angled_edges(data, cfg):
     """D003: an angled outline edge is neither dimensioned by angle nor located by coordinates."""
-    if not data.dims or any(d.dtype == "angular" for d in data.dims):
-        return []                  # an angular dimension exists: treat angles as dimensioned
+    if not _check_enabled(cfg, "angular_dimension"):
+        return []
     extent = max((data.bbox[2] - data.bbox[0], data.bbox[3] - data.bbox[1])) if data.bbox else 0.0
     minimum = max(0.01 * extent, float(cfg.get("match_tolerance", 0.01)))
     angle_tolerance = float(cfg.get("angle_tolerance_degrees", 1.0))
     points = _measured_points(data)
     tol = _tol(cfg, extent)
     out, seen = [], set()
+
+    def has_matching_angular_dimension(start, end, angle):
+        for dimension in data.dims:
+            if dimension.dtype != "angular":
+                continue
+            if dimension.measurement is None:
+                continue
+            measured = abs(float(dimension.measurement)) % 180
+            delta = abs(measured - angle) % 180
+            delta = min(delta, 180 - delta)
+            if delta <= angle_tolerance:
+                return True
+            if len(dimension.key_points) >= 3:
+                vertex = dimension.key_points[0]
+                for endpoint in dimension.key_points[1:3]:
+                    arm_angle = math.degrees(math.atan2(
+                        endpoint[1] - vertex[1], endpoint[0] - vertex[0]
+                    )) % 180
+                    delta = abs(arm_angle - angle) % 180
+                    if min(delta, 180 - delta) <= angle_tolerance:
+                        return True
+        midpoint = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+        for text in data.texts:
+            for match in _ANGLE_NOTE.finditer(text.text):
+                annotated = float(match.group(1)) % 180
+                delta = abs(annotated - angle) % 180
+                if min(delta, 180 - delta) > angle_tolerance:
+                    continue
+                if math.hypot(text.pos[0] - midpoint[0], text.pos[1] - midpoint[1]) <= max(
+                    2 * minimum, 0.1 * extent
+                ):
+                    return True
+        return False
+
     for start, end in _segments(data, cfg):
         length = math.hypot(end[0] - start[0], end[1] - start[1])
         if length < minimum:
             continue
         angle = math.degrees(math.atan2(end[1] - start[1], end[0] - start[0])) % 180
         if min(abs(angle), abs(angle - 90), abs(angle - 180)) <= angle_tolerance:
+            continue
+        if has_matching_angular_dimension(start, end, angle):
             continue
         located = all(all(_is_located(p, points, tol)) for p in (start, end))
         aligned = any(
@@ -176,6 +309,8 @@ def check_angled_edges(data, cfg):
 #  D004
 def check_dimension_chains(data, cfg):
     """D004: displayed chain dimensions do not add up to the displayed overall dimension."""
+    if not _check_enabled(cfg, "dimension_chain"):
+        return []
     tol = float(cfg.get("match_tolerance", 0.01))
     items = []
     for d in data.dims:
@@ -188,7 +323,14 @@ def check_dimension_chains(data, cfg):
         horizontal = abs(math.sin(math.radians(d.angle))) < 0.1
         lo, hi = sorted((a[0], b[0]) if horizontal else (a[1], b[1]))
         line_pos = d.key_points[0][1] if horizontal else d.key_points[0][0]
-        items.append({"h": horizontal, "lo": lo, "hi": hi, "line": line_pos, "value": value, "dim": d})
+        lower_tolerance, upper_tolerance, unknown_tolerance = _tolerance_bounds(d)
+        items.append({
+            "h": horizontal, "lo": lo, "hi": hi, "line": line_pos,
+            "value": value, "dim": d,
+            "lower_tolerance": lower_tolerance,
+            "upper_tolerance": upper_tolerance,
+            "unknown_tolerance": unknown_tolerance,
+        })
     out = []
     for horizontal in (True, False):
         group = [i for i in items if i["h"] == horizontal]
@@ -205,10 +347,20 @@ def check_dimension_chains(data, cfg):
             if len(current) >= 2:
                 runs.append(current)
             for run in runs:
-                lo, hi, total = run[0]["lo"], run[-1]["hi"], sum(i["value"] for i in run)
+                lo, hi = run[0]["lo"], run[-1]["hi"]
+                total = sum(i["value"] for i in run)
                 overall = [i for i in group if i not in run and abs(i["lo"] - lo) <= tol and abs(i["hi"] - hi) <= tol]
                 for o in overall:
-                    if abs(o["value"] - total) > max(tol, 1e-9):
+                    chain_low = total + sum(i["lower_tolerance"] for i in run)
+                    chain_high = total + sum(i["upper_tolerance"] for i in run)
+                    overall_low = o["value"] + o["lower_tolerance"]
+                    overall_high = o["value"] + o["upper_tolerance"]
+                    uncertain_tolerance = any(i["unknown_tolerance"] for i in run + [o])
+                    inconsistent = (
+                        chain_high < overall_low - tol or overall_high < chain_low - tol
+                    )
+                    nominal_difference = abs(total - o["value"])
+                    if inconsistent and not uncertain_tolerance:
                         parts = " + ".join(f"{i['value']:g}" for i in run)
                         out.append(Finding(
                             "ERROR", "D004", "Chain dimensions do not add up to the overall dimension",
@@ -216,12 +368,28 @@ def check_dimension_chains(data, cfg):
                             f"{o['value']:g}.",
                             location=o["dim"].pos, evidence=f"chain={total:g}, overall={o['value']:g}",
                             suggested_verification="Check each displayed value against the model geometry."))
+                    elif uncertain_tolerance and nominal_difference > tol:
+                        parts = " + ".join(f"{i['value']:g}" for i in run)
+                        out.append(Finding(
+                            "SUGGESTION", "D004", "Dimension chain needs tolerance review",
+                            f"The chain {parts} = {total:g}, while the overall value reads "
+                            f"{o['value']:g}; at least one CAD tolerance is present but its "
+                            "limits could not be read, so consistency cannot be confirmed.",
+                            location=o["dim"].pos,
+                            evidence=(f"chain={total:g}; overall={o['value']:g}; "
+                                      "tolerance_limits=unavailable"),
+                            suggested_verification=(
+                                "Inspect the native dimension styles and compare their full tolerance intervals."
+                            ),
+                        ))
     return out
 
 
 #  D005
 def check_hole_quantities(data, cfg):
     """D005: a '4X Ø10' style callout disagrees with the number of such holes drawn."""
+    if not _check_enabled(cfg, "hole_quantity"):
+        return []
     texts = [t.text for t in data.texts] + [x for d in data.dims for x in (d.text_override, d.display_text) if x]
     seen, out = set(), []
     for text in texts:
@@ -247,7 +415,7 @@ def check_hole_quantities(data, cfg):
 #  D006
 def check_hole_positions(data, cfg):
     """D006: a hole centre is not fixed in X and/or Y by any dimension."""
-    if not data.circles or not data.dims:
+    if not data.circles or not _check_enabled(cfg, "hole_position"):
         return []
     if any(_PATTERN_NOTE.search(t.text) for t in data.texts):
         return []                  # patterns (PCD, equally spaced) are located by a note

@@ -258,7 +258,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Not available", "Only DXF/DWG drawings can be added to history."); return
         did, ok = QInputDialog.getText(self, "Approved drawing", "Drawing ID (e.g. BRK-001):")
         if ok and did.strip():
-            HistoryDB(self.hist_path).add(did.strip(), self.cat.currentText(), self.data)
+            HistoryDB(self.hist_path).add(did.strip(), self.cat.currentText(), self.data, cfg=self.cfg)
             QMessageBox.information(self, "Saved", f"{did} added to approved history.")
 
     def sign_off(self):
