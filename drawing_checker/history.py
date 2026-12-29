@@ -1,6 +1,11 @@
 """Store approved drawing features and compare similar parts with SQLite."""
 import json, re, sqlite3, math
 from .models import Finding
+from collections import Counter
+from .dimension_checks import displayed_number
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Specifications a similar approved drawing may state (flag name -> regex over the drawing text).
 # The first three reuse the regexes in config/standards.yaml; deburr is defined here.
@@ -121,6 +126,228 @@ def _circle_layout(data):
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
 
+def _dimension_patterns(data):
+    """Extract a compact summary of drawing dimensions."""
+    dims = getattr(data, "dims", []) or []
+
+    type_counts = Counter()
+    measurements = []
+    tolerance_count = 0
+    override_count = 0
+
+    for dim in dims:
+        dtype = getattr(dim, "dtype", "other") or "other"
+        type_counts[dtype] += 1
+
+        value = displayed_number(dim)
+
+        if value is not None:
+            try:
+                value = float(value)
+
+                if math.isfinite(value):
+                    measurements.append({
+                        "type": dtype,
+                        "value": round(value, 3),
+                    })
+            except (TypeError, ValueError, OverflowError):
+                pass
+
+        if getattr(dim, "has_tolerance", False):
+            tolerance_count += 1
+
+        if getattr(dim, "text_override", None):
+            override_count += 1
+
+    measurements.sort(key=lambda item: (item["type"], item["value"]))
+
+    return {
+        "dimension_count": len(dims),
+        "dimension_types": dict(sorted(type_counts.items())),
+        "dimension_values": measurements,
+        "tolerance_count": tolerance_count,
+        "override_count": override_count,
+    }
+
+def _dimension_similarity(current, reference):
+    """Return a conservative dimension-pattern difference score."""
+
+    if not current or not reference:
+        return 0.0
+
+    current_types = current.get("dimension_types", {})
+    reference_types = reference.get("dimension_types", {})
+
+    type_names = set(current_types) | set(reference_types)
+
+    if not type_names:
+        return 0.0
+
+    type_difference = sum(
+        abs(current_types.get(name, 0) - reference_types.get(name, 0))
+        for name in type_names
+    )
+
+    type_total = max(
+        sum(current_types.values()),
+        sum(reference_types.values()),
+        1,
+    )
+
+    type_score = type_difference / type_total
+
+    current_tolerance = current.get("tolerance_count", 0)
+    reference_tolerance = reference.get("tolerance_count", 0)
+
+    tolerance_score = abs(
+        current_tolerance - reference_tolerance
+    ) / max(
+        current.get("dimension_count", 0),
+        reference.get("dimension_count", 0),
+        1,
+    )
+
+    return type_score + tolerance_score
+
+def _unusual_dimensions(current, references, tolerance, agreement):
+    """Find current dimensions with insufficient one-to-one reference support."""
+    current_values = current.get("dimension_values", [])
+    if not current_values or not references:
+        return []
+
+    # Keep only valid current dimensions, preserving their original order.
+    items = [
+        item for item in current_values
+        if isinstance(item, dict)
+        and item.get("type") is not None
+        and isinstance(item.get("value"), (int, float))
+        and math.isfinite(item["value"])
+    ]
+
+    if not items:
+        return []
+
+    # For every reference drawing, calculate one-to-one dimension matches.
+    matched_by_reference = []
+    reference_values_by_type = {}
+
+    for _, features in references:
+        patterns = features.get("dimension_patterns") or {}
+        values = patterns.get("dimension_values")
+
+        if not isinstance(values, list):
+            values = []
+
+        valid_values = [
+            entry for entry in values
+            if isinstance(entry, dict)
+            and entry.get("type") is not None
+            and isinstance(entry.get("value"), (int, float))
+            and math.isfinite(entry["value"])
+        ]
+
+        for entry in valid_values:
+            reference_values_by_type.setdefault(
+                entry["type"], []
+            ).append(round(entry["value"], 3))
+
+        matched_current = set()
+
+        # Process each dimension type separately.
+        dimension_types = {item["type"] for item in items}
+
+        for dtype in dimension_types:
+            current_indices = [
+                i for i, item in enumerate(items)
+                if item["type"] == dtype
+            ]
+
+            ref_numbers = [
+                entry["value"] for entry in valid_values
+                if entry["type"] == dtype
+            ]
+
+            # Maximum bipartite matching: each reference dimension
+            # can support at most one current dimension.
+            assigned_reference = {}
+
+            def try_match(current_index, visited):
+                value = items[current_index]["value"]
+
+                for ref_index, ref_value in enumerate(ref_numbers):
+                    if ref_index in visited:
+                        continue
+
+                    if abs(value - ref_value) > tolerance:
+                        continue
+
+                    visited.add(ref_index)
+
+                    if (
+                        ref_index not in assigned_reference
+                        or try_match(
+                            assigned_reference[ref_index], visited
+                        )
+                    ):
+                        assigned_reference[ref_index] = current_index
+                        return True
+
+                return False
+
+            for current_index in current_indices:
+                try_match(current_index, set())
+
+            matched_current.update(assigned_reference.values())
+
+        matched_by_reference.append(matched_current)
+
+    findings = []
+
+    for index, item in enumerate(items):
+        dtype = item["type"]
+
+        # Preserve the existing rule: every reference must contain
+        # at least one dimension of this type.
+        type_reference_count = 0
+        for _, features in references:
+            patterns = features.get("dimension_patterns") or {}
+            values = patterns.get("dimension_values") or []
+
+            if not isinstance(values, list):
+                continue
+
+            if any(
+                isinstance(entry, dict) and entry.get("type") == dtype
+                for entry in values
+                
+            ):
+                type_reference_count += 1
+
+        if type_reference_count < len(references):
+            continue
+
+        supported = sum(
+            index in matched
+            for matched in matched_by_reference
+        )
+
+        reference_count = len(references)
+
+        if supported / reference_count >= agreement:
+            continue
+
+        findings.append({
+            "type": dtype,
+            "value": item["value"],
+            "reference_values": sorted(
+                reference_values_by_type.get(dtype, [])
+            ),
+            "support": supported,
+            "reference_count": reference_count,
+        })
+
+    return findings
+
 def _features(data, cfg=None):
     """Reduce extracted CAD data to units, size, hole-diameter, and material features."""
     w = h = 0.0
@@ -135,6 +362,7 @@ def _features(data, cfg=None):
         # database rows remain readable because comparison treats this field as optional.
         "hole_count": len(data.circles),
         "circle_layout": _circle_layout(data),
+        "dimension_patterns": _dimension_patterns(data),
         "material": (data.title_block.get("material") or "").strip().lower(),
         "specs": _spec_flags(data, cfg),    # absent in records stored by older versions
     }
@@ -151,6 +379,11 @@ class HistoryDB:
         self.con.execute("""CREATE TABLE IF NOT EXISTS revisions(
             drawing_id TEXT, revision TEXT, features TEXT, saved_at REAL DEFAULT (strftime('%s','now')),
             PRIMARY KEY(drawing_id, revision))""")
+
+    def close(self):
+        """Close the SQLite database connection."""
+        if self.con:
+            self.con.close()
 
     def add(self, drawing_id, category, data, approved=True, cfg=None):
         """Insert or replace a drawing's extracted features in the database."""
@@ -181,10 +414,24 @@ class HistoryDB:
                 for r in self.con.execute("SELECT id,category,approved FROM drawings ORDER BY id")]
 
     def delete(self, drawing_id):
-        """Delete one reference drawing; returns True if it existed."""
-        cur = self.con.execute("DELETE FROM drawings WHERE id=?", (drawing_id,))
-        self.con.commit()
-        return cur.rowcount > 0
+        """Delete a drawing and its associated revisions."""
+        try:
+            with self.con:
+                cur = self.con.execute(
+                    "DELETE FROM drawings WHERE id=?",
+                    (drawing_id,),
+                )
+                
+                if cur.rowcount > 0:
+                    self.con.execute(
+                        "DELETE FROM revisions WHERE drawing_id=?",
+                        (drawing_id,),
+                    )
+
+            return cur.rowcount > 0
+
+        except sqlite3.Error:
+            raise
     
     def similar(self, category, feats, size_tol, k):
         """Return approved drawings ranked by size and available circle layout."""
@@ -196,9 +443,25 @@ class HistoryDB:
         scored = []
 
         current_layout = feats.get("circle_layout")
+        current_dimensions = feats.get("dimension_patterns")
 
         for did, raw_features in rows:
-            f = json.loads(raw_features)
+            try:
+                f = json.loads(raw_features)
+            except (json.JSONDecodeError, TypeError) as exc:
+                logger.warning(
+                    "Skipping corrupt history record %s: %s",
+                    did,
+                    exc,
+                )
+                continue
+
+            if not isinstance(f, dict):
+                logger.warning(
+                    "Skipping history record %s: features must be a JSON object",
+                    did,
+                )
+                continue
 
             if feats.get("units") and f.get("units") != feats["units"]:
                 continue
@@ -233,7 +496,17 @@ class HistoryDB:
                 else:
                     geometry_score = 1.0
 
-            total_score = size_score + geometry_score
+            reference_dimensions = f.get("dimension_patterns")
+            dimension_score = _dimension_similarity(
+                current_dimensions,
+                reference_dimensions,
+            )
+            
+            total_score = (
+                size_score
+                + geometry_score
+                + dimension_score
+            )
 
             scored.append((total_score, did, f))
 
@@ -296,4 +569,46 @@ def compare_history(data, cfg, category, db):
                 "this drawing does not. The engineer should decide whether it is needed.",
                 evidence=f"refs={ids}",
                 suggested_verification="Compare with the referenced drawings. Nothing is added automatically."))
+
+    # H005: dimension values differ from similar approved drawings.
+    dimension_cfg = hc
+    tolerance = float(dimension_cfg.get("dimension_tolerance", 0.01))
+    agreement = float(dimension_cfg.get("dimension_agreement", 0.8))
+
+    current_dimensions = feats.get("dimension_patterns") or {}
+
+    unusual = _unusual_dimensions(
+        current_dimensions,
+        refs,
+        tolerance,
+        agreement,
+    )
+
+    for item in unusual:
+        ids = ", ".join(
+            did for did, _ in refs
+        )
+
+        out.append(Finding(
+            "SUGGESTION",
+            "H005",
+            "Dimension differs from similar approved drawings",
+            (
+                f"{item['type']} dimension value {item['value']:g} "
+                f"has support in only {item['support']} of "
+                f"{item['reference_count']} similar approved drawings. "
+                f"Reference values: {item['reference_values']}. "
+                f"References: {ids}. Engineer review required; "
+                "do not automatically change this dimension."
+            ),
+            evidence=(
+                f"type={item['type']}; value={item['value']}; "
+                f"reference_values={item['reference_values']}; refs={ids}"
+            ),
+            suggested_verification=(
+                "Check the dimension against the approved reference drawings "
+                "and applicable engineering requirements."
+            ),
+        ))
+
     return out, len(refs)

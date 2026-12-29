@@ -91,17 +91,37 @@ class ReviewStore:
     def update_finding(self, run_id, idx, status, note=""):
         """Update a finding's review status and optional engineer note."""
         run = self.get_run(run_id)
+        if run is None:
+            raise ValueError(f"Review run {run_id} was not found.")
+            
         if status not in STATUSES:
             raise ValueError("bad status")
-        fs = run["findings"]
-        fs[idx]["status"], fs[idx]["note"] = status, note
-        self.con.execute("UPDATE runs SET findings=? WHERE id=?", (json.dumps(fs), run_id))
+                
+        findings = run["findings"]
+
+        if not isinstance(idx, int) or isinstance(idx, bool):
+            raise ValueError("Finding index must be an integer.")
+            
+        if idx < 0 or idx >= len(findings):
+            raise IndexError(f"Finding index {idx} is out of range.")
+
+        findings[idx]["status"] = status
+        findings[idx]["note"] = note
+
+        self.con.execute(
+            "UPDATE runs SET findings=? WHERE id=?",
+            (json.dumps(findings), run_id),
+        )
         self.con.commit()
 
     def sign_off(self, run_id, engineer):
         """Record final sign-off only after every finding has a review decision."""
         run = self.get_run(run_id)
-        if run and run["image_kind"] == "cad_inspection":
+        
+        if run is None:
+            raise ValueError(f"Review run {run_id} was not found.")
+            
+        if run["image_kind"] == "cad_inspection":
             raise ValueError(
                 "CAD inspection images require their dedicated manual review workflow; "
                 "2D drawing sign-off is not available."
