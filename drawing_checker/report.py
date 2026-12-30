@@ -419,6 +419,10 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None, chec
             f"<div class='hint'>{esc(f.suggested_verification)}</div>"
             if f.suggested_verification else ""
         )
+        standard_ref = (
+            f"<div class='hint'>Standard reference: {esc(f.standard_reference)}</div>"
+            if f.standard_reference else ""
+        )
         seg = ""
         if interactive:
             btns = "".join(f"<button data-s='{s}' class='{'ro' if s == 'open' else ('on' if f.status == s else '')}' onclick=\"setStatus({i},'{s}')\">{lbl}</button>"
@@ -429,7 +433,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None, chec
             f"<article class='fnd' id='f{i}' data-i='{i}' data-sev='{f.severity}' data-status='{f.status}'>"
             f"<header><span class='pill {SEV_CLASS[f.severity]}'>{f.severity}</span><span class='pill gray'>{esc(f.code)}</span>"
             f"<h4>{esc(f.title)}</h4><span class='pill gray stp'>{STATUS_LABEL[f.status]}</span></header>"
-            f"<p>{esc(f.message)}</p>{ev}{conf}{guidance}{reviewer_note}{seg}</article>")
+            f"<p>{esc(f.message)}</p>{ev}{conf}{guidance}{standard_ref}{reviewer_note}{seg}</article>")
     if dimension_group_open:
         cards.append("</section>")
     if not cards:

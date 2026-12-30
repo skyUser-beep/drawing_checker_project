@@ -7,6 +7,7 @@ from .extractor import extract
 from .sample import make_sample
 from .export import to_json, to_csv
 from .check_outcomes import collect_check_outcomes
+from pathlib import Path
 
 
 def _check_one(path, category, cfg, db, out_html, out_json=None, image_kind="drawing",
@@ -194,25 +195,30 @@ def main(argv=None):
         elif args.cmd == "batch":
             cfg = load_config(args.config)
             os.makedirs(args.out_dir, exist_ok=True)
-            files = sorted(f for f in glob.glob(os.path.join(args.folder, "*"))
-                           if f.lower().endswith(SUPPORTED))
+            root = Path(args.folder).resolve()
+            files = sorted(
+                p for p in root.rglob("*")
+                if p.is_file() and p.suffix.lower() in SUPPORTED
+            )
             if not files:
                 raise SystemExit(f"No .dxf/.dwg/.pdf files found in {args.folder}")
             rows = []
             for f in files:
-                base = os.path.splitext(os.path.basename(f))[0]
+                relative = Path(f).relative_to(root)
+                report_base = Path(args.out_dir) / relative.with_suffix("")
+                os.makedirs(report_base.parent, exist_ok=True)
                 try:
-                    _, fs, _ = _check_one(f, args.category, cfg, args.db,
-                                          os.path.join(args.out_dir, base + ".html"),
-                                          os.path.join(args.out_dir, base + ".json"),
+                    _, fs, _ = _check_one(str(f), args.category, cfg, args.db,
+                                          str(report_base) + ".html",
+                                          str(report_base) + ".json",
                                           image_kind=args.image_kind)
                     cnt = lambda s: sum(x.severity == s for x in fs)
-                    rows.append({"file": os.path.basename(f), "category": args.category,
+                    rows.append({"file": str(relative), "category": args.category,
                                  "errors": cnt("ERROR"), "warnings": cnt("WARNING"),
                                  "suggestions": cnt("SUGGESTION"),
                                  "result": "REVIEW" if cnt("ERROR") else ("CHECK" if cnt("WARNING") else "OK")})
                 except Exception as ex:
-                    rows.append({"file": os.path.basename(f), "category": args.category, "errors": "",
+                    rows.append({"file": str(relative), "category": args.category, "errors": "",
                                  "warnings": "", "suggestions": "", "result": f"FAILED: {ex}"})
                 print(rows[-1])
             to_csv(os.path.join(args.out_dir, "summary.csv"), rows)

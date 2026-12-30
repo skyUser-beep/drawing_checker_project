@@ -1,0 +1,5 @@
+﻿file,category,errors,warnings,suggestions,result
+approved_1.dxf,default,0,2,12,CHECK
+approved_2.dxf,default,0,2,12,CHECK
+approved_3.dxf,default,0,2,12,CHECK
+invalid.dxf,default,,,,FAILED: File 'test_data\bulk_input\invalid.dxf' is not a DXF file.

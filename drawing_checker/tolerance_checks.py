@@ -124,29 +124,50 @@ def check_general_vs_individual(data, cfg, texts):
             "ERROR", "T005", "Conflicting general tolerance classes",
             f"The drawing states more than one ISO 2768 class: {', '.join(sorted(classes))}.",
             evidence=f"classes={sorted(classes)}",
-            suggested_verification="Keep one general tolerance class."))
+            suggested_verification="Keep one general tolerance class.",
+            standard_reference=(
+                "ISO 2768-1; conflicting classes detected: "
+                + ", ".join(sorted(classes))
+            ),
+        ))
     elif classes and scalars and not tiers:
         out.append(Finding(
             "WARNING", "T005", "Two different general tolerance statements",
             f"The drawing gives ISO 2768-{next(iter(classes))} and also a numeric general tolerance "
-            f"(\u00b1{max(scalars):g}).",
+            f"(±{max(scalars):g}).",
             evidence=f"class={sorted(classes)}, numeric={sorted(scalars)}",
-            suggested_verification="Keep one general tolerance statement or say which features each applies to."))
+            suggested_verification="Keep one general tolerance statement or say which features each applies to.",
+            standard_reference=(
+                f"ISO 2768-1 class {next(iter(classes))}; "
+                "numeric general tolerance also detected"
+                ),
+        ))
     metric = data.units == "mm"
     for nominal_text, nominal, tolerance, raw, pos, _ in _individual(texts):
         general = None
+        standard_reference = None
         if tiers:
             general = tiers.get(_decimals(nominal_text))
         elif len(scalars) == 1:
             general = next(iter(scalars))
         elif len(classes) == 1 and metric:
-            general = _iso_tolerance(next(iter(classes)), nominal, cfg)
+            iso_class = next(iter(classes))
+            general = _iso_tolerance(iso_class, nominal, cfg)
+            if general is not None:
+                standard_reference = (
+                    f"ISO 2768-1, class {iso_class}, "
+                    "configured linear-tolerance table; verify against controlled copy"
+                )
         if general is not None and tolerance > general * (1 + 1e-9):
             out.append(Finding(
-                "SUGGESTION", "T004", "Individual tolerance is looser than the general tolerance",
-                f"'{raw}' allows \u00b1{tolerance:g}, but the general tolerance for this size is \u00b1{general:g}.",
-                location=pos, evidence=f"individual={tolerance:g}, general={general:g}",
-                suggested_verification="Confirm the looser tolerance is intended."))
+                "SUGGESTION", "T004",
+                "Individual tolerance is looser than the general tolerance",
+                f"'{raw}' allows ±{tolerance:g}, but the general tolerance for this size is ±{general:g}.",
+                location=pos,
+                evidence=f"individual={tolerance:g}, general={general:g}",
+                suggested_verification="Confirm the looser tolerance is intended.",
+                standard_reference=standard_reference,
+            ))
     return out
 
 

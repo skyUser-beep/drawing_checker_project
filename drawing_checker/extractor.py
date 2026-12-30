@@ -8,6 +8,7 @@ from .models import (
     CircleInfo,
     LineInfo,
     ArcInfo,
+    SplineInfo,
     PolylineInfo,
     TextInfo,
     PointInfo,
@@ -417,6 +418,30 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                         float(e.dxf.start_angle),
                         float(e.dxf.end_angle),
                         e.dxf.layer
+                    )
+                )
+
+            elif t == "SPLINE":
+                data.splines.append(
+                    SplineInfo(
+                        control_points=[
+                            _xy(point)
+                            for point in e.control_points
+                        ],
+                        fit_points=[
+                            _xy(point)
+                            for point in e.fit_points
+                        ],
+                        degree=int(e.dxf.degree),
+                        knots=[
+                            float(value)
+                            for value in e.knots
+                        ],
+                        weights=[
+                            float(value)
+                            for value in e.weights
+                        ],
+                        layer=e.dxf.layer
                     )
                 )
 

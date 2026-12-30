@@ -23,6 +23,7 @@ class Finding:
     issue_id: Optional[str] = None
     finding_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     suggested_verification: Optional[str] = None
+    standard_reference: Optional[str] = None
 
     def key(self) -> str:
         """Build the key used to remember review decisions between runs."""
@@ -36,6 +37,7 @@ class Finding:
                 "evidence": self.evidence, "status": self.status, "note": self.note,
                 "confidence": self.confidence, "issue_id": self.issue_id,
                 "finding_id": self.finding_id,
+                "standard_reference": self.standard_reference,
                 "suggested_verification": self.suggested_verification}
 
 
@@ -90,6 +92,16 @@ class ArcInfo:
     end_angle: float
     layer: str = ""
 
+@dataclass
+class SplineInfo:
+    """A CAD spline with its defining geometry and parameters."""
+
+    control_points: List[Point] = field(default_factory=list)
+    fit_points: List[Point] = field(default_factory=list)
+    degree: int = 3
+    knots: List[float] = field(default_factory=list)
+    weights: List[float] = field(default_factory=list)
+    layer: str = ""
 
 @dataclass
 class PolylineInfo:
@@ -160,6 +172,7 @@ class DrawingData:
     points: List[PointInfo] = field(default_factory=list)
     lines: List[LineInfo] = field(default_factory=list)
     arcs: List[ArcInfo] = field(default_factory=list)
+    splines: List[SplineInfo] = field(default_factory=list)
     polylines: List[PolylineInfo] = field(default_factory=list)
     texts: List[TextInfo] = field(default_factory=list)
     fcf_count: int = 0                  # GD&T feature control frames (TOLERANCE entities)

@@ -35,6 +35,10 @@ export default function Run() {
   const [auditHistory, setAuditHistory] = useState([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState("");
+  const [auditReviewer, setAuditReviewer] = useState("all");
+  const [auditFindingSearch, setAuditFindingSearch] = useState("");
+  const [auditStatus, setAuditStatus] = useState("all");
+  const [auditSort, setAuditSort] = useState("newest");
 
   const load = useCallback(async () => {
     try {
@@ -67,6 +71,41 @@ export default function Run() {
 
   const imageBlocked = !!run && run.source_type === "image" && run.validation.status !== "likely_drawing";
   const isCadInspection = !!run && run.image_kind === "cad_inspection";
+  const auditReviewers = useMemo(
+    () => [...new Set(
+      auditHistory
+      .map((entry) => entry.reviewer?.trim())
+      .filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b)),
+    [auditHistory]
+  );
+  
+  const filteredAudit = useMemo(() => {
+  const needle = auditFindingSearch.trim().toLowerCase();
+  return [...auditHistory]
+    .filter((entry) => {
+      const matchesReviewer =
+        auditReviewer === "all" ||
+        entry.reviewer === auditReviewer;
+
+      const matchesFinding =
+        !needle ||
+        (entry.finding_id || "").toLowerCase().includes(needle);
+
+      const change = `${entry.previous_status} ${entry.new_status}`;
+
+      const matchesStatus =
+        auditStatus === "all" ||
+        change === auditStatus;
+
+      return matchesReviewer && matchesFinding && matchesStatus;
+    })
+    .sort((a, b) =>
+      auditSort === "newest"
+        ? b.changed_at - a.changed_at
+        : a.changed_at - b.changed_at
+    );
+}, [auditHistory, auditReviewer, auditFindingSearch, auditStatus, auditSort]);
   const visible = useMemo(() => {
     if (!run) return [];
     const needle = search.trim().toLowerCase();
@@ -101,13 +140,14 @@ export default function Run() {
     return groups;
   }, [visible]);
 
-  async function setStatus(findingId, status, note) {
+  async function setStatus(findingId, status, note, reviewer) {
     try {
       const { finding, counts } = await api.setStatus(
         run.id,
         findingId,
         status,
-        note
+        note,
+        reviewer
       );
 
       setRun((current) => ({
@@ -234,8 +274,70 @@ export default function Run() {
       No review changes recorded yet.
     </div>
   )}
+   
+  <div className="audit-filters">
+  <input
+    value={auditFindingSearch}
+    onChange={(e) => setAuditFindingSearch(e.target.value)}
+    placeholder="Search Finding ID..."
+    aria-label="Search audit by finding ID"
+  />
 
-  {auditHistory.length > 0 && (
+  <select
+    value={auditReviewer}
+    onChange={(e) => setAuditReviewer(e.target.value)}
+    aria-label="Filter by reviewer"
+  >
+    <option value="all">All reviewers</option>
+    {auditReviewers.map((reviewer) => (
+      <option key={reviewer} value={reviewer}>
+        {reviewer}
+      </option>
+    ))}
+  </select>
+
+  <select
+    value={auditStatus}
+    onChange={(e) => setAuditStatus(e.target.value)}
+    aria-label="Filter by status change"
+  >
+    <option value="all">All status changes</option>
+    <option value="open accepted">Open → Accepted</option>
+    <option value="open rejected">Open → Rejected</option>
+    <option value="open corrected">Open → Corrected</option>
+    <option value="accepted open">Accepted → Open</option>
+    <option value="rejected open">Rejected → Open</option>
+    <option value="corrected open">Corrected → Open</option>
+  </select>
+
+  <select
+    value={auditSort}
+    onChange={(e) => setAuditSort(e.target.value)}
+    aria-label="Sort audit history"
+  >
+    <option value="newest">Newest first</option>
+    <option value="oldest">Oldest first</option>
+  </select>
+
+  <button
+    className="btn"
+    type="button"
+    onClick={() => {
+      setAuditFindingSearch("");
+      setAuditReviewer("all");
+      setAuditStatus("all");
+      setAuditSort("newest");
+    }}
+  >
+    Clear filters
+  </button>
+</div>
+
+<p className="audit-record-count">
+  Showing {filteredAudit.length} of {auditHistory.length} audit records.
+</p>
+
+  {filteredAudit.length > 0 && (
     <div className="scroll-x">
       <table>
         <thead>
@@ -248,7 +350,7 @@ export default function Run() {
           </tr>
         </thead>
         <tbody>
-          {[...auditHistory].reverse().map((entry, index) => (
+          {filteredAudit.map((entry, index) => (
             <tr key={`${entry.finding_id}-${entry.changed_at}-${index}`}>
               <td>
                 <code>{entry.finding_id}</code>

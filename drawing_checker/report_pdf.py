@@ -53,6 +53,8 @@ def build_pdf(path, *, title, category, findings, preview=None, title_block=None
             extra += f"<br/><i>{_e(f['evidence'])}</i>"
         if f.get("suggested_verification"):
             extra += f"<br/>Suggested check: {_e(f['suggested_verification'])}"
+        if f.get("standard_reference"):
+            extra += f"<br/>Standard reference: {_e(f['standard_reference'])}"
         if f.get("note"):
             extra += f"<br/>Engineer note: {_e(f['note'])}"
         rows.append(

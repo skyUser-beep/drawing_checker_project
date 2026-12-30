@@ -1,0 +1,335 @@
+{
+  "file": "C:\\Users\\PLC\\Downloads\\drawing_checker_project\\test_data\\bulk_input\\nested\\approved_4.dxf",
+  "category": "default",
+  "units": "mm",
+  "title_block": {
+    "drawing_no": "BRK-004",
+    "units": "mm",
+    "revision": "02",
+    "material": "Mild Steel",
+    "scale": "1:1"
+  },
+  "dimensions": [],
+  "dimension_associations": [],
+  "image_geometry": {},
+  "symbol_predictions": [],
+  "text_regions": [
+    {
+      "text": "DRG NO: BRK-004",
+      "location": [
+        0.0,
+        -50.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "REV: 02",
+      "location": [
+        0.0,
+        -56.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "SCALE: 1:1",
+      "location": [
+        0.0,
+        -62.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "UNITS: mm",
+      "location": [
+        0.0,
+        -68.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "MATERIAL: Mild Steel",
+      "location": [
+        0.0,
+        -74.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "GENERAL TOLERANCE ISO 2768-m",
+      "location": [
+        0.0,
+        -85.0
+      ],
+      "confidence": null,
+      "bbox": null
+    },
+    {
+      "text": "SURFACE FINISH Ra 3.2",
+      "location": [
+        0.0,
+        -91.0
+      ],
+      "confidence": null,
+      "bbox": null
+    }
+  ],
+  "findings": [
+    {
+      "severity": "WARNING",
+      "code": "G026",
+      "title": "Self-intersecting polyline",
+      "message": "A polyline on layer 'OUTLINE' intersects itself. Please verify whether the profile geometry is intentional.",
+      "location": [
+        0.0,
+        0.0
+      ],
+      "evidence": "first_segment=0, second_segment=3, vertices=[(0.0, 0.0), (100.0, 0.0), (100.0, 60.0), (0.0, 60.0), (0.0, 0.0)], closed=False, layer=OUTLINE",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "9018a15f-b37e-4e63-98ae-b91ef9951350",
+      "standard_reference": null,
+      "suggested_verification": "Inspect the polyline in a CAD application and verify whether the self-intersection is intentional."
+    },
+    {
+      "severity": "WARNING",
+      "code": "G030",
+      "title": "Non-consecutive repeated polyline vertices",
+      "message": "A polyline on layer 'OUTLINE' contains repeated non-consecutive vertices. This may indicate self-touching or unintended geometry.",
+      "location": [
+        0.0,
+        0.0
+      ],
+      "evidence": "first_vertex=0, second_vertex=4, coordinate=(0.0, 0.0), vertices=[(0.0, 0.0), (100.0, 0.0), (100.0, 60.0), (0.0, 60.0), (0.0, 0.0)], closed=False, layer=OUTLINE",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "e39634c4-b9db-4ca8-9c23-e38b0f67942a",
+      "standard_reference": null,
+      "suggested_verification": "Inspect the polyline in a CAD application and verify whether the repeated vertices are intentional."
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G038",
+      "title": "Open polyline has nearly coincident endpoints",
+      "message": "An open polyline on layer 'OUTLINE' has endpoints separated by only 0.000000. It may have been intended to be closed.",
+      "location": [
+        0.0,
+        0.0
+      ],
+      "evidence": "start=(0.0, 0.0), end=(0.0, 0.0), endpoint_distance=0.0, tolerance=0.01, layer=OUTLINE",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "9cb086f4-2c20-4435-ad90-fdaa2ea9cf53",
+      "standard_reference": null,
+      "suggested_verification": "Inspect the polyline in a CAD application and verify whether it should be closed or remain open."
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G018",
+      "title": "Text outside drawing boundary",
+      "message": "The insertion point of text 'DRG NO: BRK-004' lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.",
+      "location": [
+        0.0,
+        -50.0
+      ],
+      "evidence": "text=DRG NO: BRK-004, location=(0.0, -50.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "156f6312-dfb1-498f-aed9-2339200c39d5",
+      "standard_reference": null,
+      "suggested_verification": null
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G018",
+      "title": "Text outside drawing boundary",
+      "message": "The insertion point of text 'REV: 02' lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.",
+      "location": [
+        0.0,
+        -56.0
+      ],
+      "evidence": "text=REV: 02, location=(0.0, -56.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "94dd77b7-13c8-4055-9d8f-15a23013d9ad",
+      "standard_reference": null,
+      "suggested_verification": null
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G018",
+      "title": "Text outside drawing boundary",
+      "message": "The insertion point of text 'SCALE: 1:1' lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.",
+      "location": [
+        0.0,
+        -62.0
+      ],
+      "evidence": "text=SCALE: 1:1, location=(0.0, -62.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "b1021d42-e560-44eb-8c8d-7dd91aa2674e",
+      "standard_reference": null,
+      "suggested_verification": null
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G018",
+      "title": "Text outside drawing boundary",
+      "message": "The insertion point of text 'UNITS: mm' lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.",
+      "location": [
+        0.0,
+        -68.0
+      ],
+      "evidence": "text=UNITS: mm, location=(0.0, -68.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "98dab8ca-f0f3-4ff2-a38e-f23d07ab6105",
+      "standard_reference": null,
+      "suggested_verification": null
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G018",
+      "title": "Text outside drawing boundary",
+      "message": "The insertion point of text 'MATERIAL: Mild Steel' lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.",
+      "location": [
+        0.0,
+        -74.0
+      ],
+      "evidence": "text=MATERIAL: Mild Steel, location=(0.0, -74.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "8e51c212-0e88-41fb-a628-f497b9b5eb9a",
+      "standard_reference": null,
+      "suggested_verification": null
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G018",
+      "title": "Text outside drawing boundary",
+      "message": "The insertion point of text 'GENERAL TOLERANCE ISO 2768-m' lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.",
+      "location": [
+        0.0,
+        -85.0
+      ],
+      "evidence": "text=GENERAL TOLERANCE ISO 2768-m, location=(0.0, -85.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "30a2a0b3-3bce-4d72-b99e-1b4a15605688",
+      "standard_reference": null,
+      "suggested_verification": null
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G018",
+      "title": "Text outside drawing boundary",
+      "message": "The insertion point of text 'SURFACE FINISH Ra 3.2' lies outside the configured drawing outline boundary. This may be intentional for notes or annotations; please verify its placement.",
+      "location": [
+        0.0,
+        -91.0
+      ],
+      "evidence": "text=SURFACE FINISH Ra 3.2, location=(0.0, -91.0), layer=0, space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "84623b0c-b8bf-4b48-9720-661368d07c34",
+      "standard_reference": null,
+      "suggested_verification": null
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G021",
+      "title": "Dimension annotation outside drawing boundary",
+      "message": "The rendered dimension annotation extends outside the configured drawing outline boundary. This may be intentional; please verify its placement.",
+      "location": [
+        50.0,
+        -14.775
+      ],
+      "evidence": "display_text='10000', text_bbox=(49.5144099590723, -14.934703274215552, 50.4855900409277, -14.615296725784448), space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "88c29067-598f-4746-9d05-33112c6b9d8c",
+      "standard_reference": null,
+      "suggested_verification": "Verify whether the dimension annotation is intentionally placed outside the drawing boundary."
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G021",
+      "title": "Dimension annotation outside drawing boundary",
+      "message": "The rendered dimension annotation extends outside the configured drawing outline boundary. This may be intentional; please verify its placement.",
+      "location": [
+        114.775,
+        30.0
+      ],
+      "evidence": "display_text='6000', text_bbox=(114.61529672578445, 29.611527967257846, 114.93470327421556, 30.388472032742154), space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "c3c84e42-2689-4ce9-996d-ee2059dfbd6f",
+      "standard_reference": null,
+      "suggested_verification": "Verify whether the dimension annotation is intentionally placed outside the drawing boundary."
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "G021",
+      "title": "Dimension annotation outside drawing boundary",
+      "message": "The rendered dimension annotation extends outside the configured drawing outline boundary. This may be intentional; please verify its placement.",
+      "location": [
+        50.0,
+        -29.775
+      ],
+      "evidence": "display_text='7000', text_bbox=(49.61152796725784, -29.93470327421555, 50.38847203274216, -29.615296725784447), space=model, boundary=(0.0, 0.0, 100.0, 60.0)",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": null,
+      "finding_id": "4642f7f5-0b77-4df9-b737-f121843011db",
+      "standard_reference": null,
+      "suggested_verification": "Verify whether the dimension annotation is intentionally placed outside the drawing boundary."
+    },
+    {
+      "severity": "SUGGESTION",
+      "code": "HI001",
+      "title": "Repeated circular features identified",
+      "message": "Found 2 circular entities with an average diameter of 10 on layer 'OUTLINE'. These may be holes, bosses, counterbores, or other circular features. Verify the intended feature type, quantity, diameter, and position callouts.",
+      "location": [
+        50.0,
+        30.0
+      ],
+      "evidence": "count=2; average_diameter=10; bbox=(15,30,85,30); nearest_neighbor_distances=[70, 70]",
+      "status": "open",
+      "note": "",
+      "confidence": null,
+      "issue_id": "HI001-0001",
+      "finding_id": "5447a5ac-dfe7-4f76-b8d5-4c5dbc29ea3e",
+      "standard_reference": null,
+      "suggested_verification": "Confirm whether these circular entities are holes or another feature, then compare their quantity and locations with the dimension callouts."
+    }
+  ]
+}
