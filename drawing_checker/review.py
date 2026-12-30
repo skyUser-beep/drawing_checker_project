@@ -1,5 +1,5 @@
 """Store finding decisions, review runs, and sign-off records in SQLite."""
-import json, os, sqlite3, time
+import json, os, sqlite3, time, uuid
 
 STATUSES = ("open", "accepted", "rejected", "not_applicable", "corrected")
 
@@ -16,7 +16,17 @@ class ReviewStore:
             created REAL, findings TEXT, source TEXT, signoff TEXT, signed_at REAL,
             image_kind TEXT NOT NULL DEFAULT 'drawing');
         CREATE TABLE IF NOT EXISTS decisions(drawing TEXT, fkey TEXT, status TEXT, note TEXT, reviewer TEXT,
-            at REAL, PRIMARY KEY(drawing, fkey));""")
+            at REAL, PRIMARY KEY(drawing, fkey));
+        CREATE TABLE IF NOT EXISTS review_audit(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL,
+            finding_id TEXT NOT NULL,
+            previous_status TEXT NOT NULL,
+            new_status TEXT NOT NULL,
+            reviewer TEXT DEFAULT '',
+            note TEXT DEFAULT '',
+            changed_at REAL NOT NULL
+        );""")
         columns = {
             row[1] for row in self.con.execute("PRAGMA table_info(runs)")
         }
@@ -61,14 +71,48 @@ class ReviewStore:
         return cur.lastrowid
 
     def get_run(self, run_id):
-        """Return one run as a dictionary, or ``None`` if it does not exist."""
-        r = self.con.execute("SELECT id,filename,category,created,findings,source,signoff,signed_at,image_kind "
-                             "FROM runs WHERE id=?", (run_id,)).fetchone()
+        """Return one run and ensure every finding has a stable ID."""
+        r = self.con.execute(
+            "SELECT id,filename,category,created,findings,source,signoff,signed_at,image_kind "
+            "FROM runs WHERE id=?",
+            (run_id,),
+        ).fetchone()
+
         if not r:
             return None
-        return {"id": r[0], "filename": r[1], "category": r[2], "created": r[3],
-                "findings": json.loads(r[4]), "source": r[5], "signoff": r[6],
-                "signed_at": r[7], "image_kind": r[8]}
+
+        findings = json.loads(r[4])
+        changed = False
+        seen_ids = set()
+
+        for finding in findings:
+            finding_id = finding.get("finding_id")
+
+            if not finding_id or finding_id in seen_ids:
+                finding_id = str(uuid.uuid4())
+                finding["finding_id"] = finding_id
+                changed = True
+
+            seen_ids.add(finding_id)
+
+        if changed:
+            self.con.execute(
+                "UPDATE runs SET findings=? WHERE id=?",
+                (json.dumps(findings), run_id),
+            )
+            self.con.commit()
+
+        return {
+            "id": r[0],
+            "filename": r[1],
+            "category": r[2],
+            "created": r[3],
+            "findings": findings,
+            "source": r[5],
+            "signoff": r[6],
+            "signed_at": r[7],
+            "image_kind": r[8],
+        }
 
     def list_runs(self, limit=50):
         """Return recent run summaries for the GUI and web run-history page."""
@@ -83,36 +127,78 @@ class ReviewStore:
 
         source = run["source"]
 
+        self.con.execute(
+            "DELETE FROM review_audit WHERE run_id=?",
+            (run_id,),
+        )
+
         self.con.execute("DELETE FROM runs WHERE id=?", (run_id,))
         self.con.commit()
 
         return source
-
-    def update_finding(self, run_id, idx, status, note=""):
-        """Update a finding's review status and optional engineer note."""
+    
+    def update_finding(self, run_id, idx, status, note="", reviewer=""):
+        """Update a finding and record its review audit history."""
         run = self.get_run(run_id)
+
         if run is None:
             raise ValueError(f"Review run {run_id} was not found.")
-            
+
         if status not in STATUSES:
             raise ValueError("bad status")
-                
+
         findings = run["findings"]
 
-        if not isinstance(idx, int) or isinstance(idx, bool):
-            raise ValueError("Finding index must be an integer.")
-            
+        if isinstance(idx, str):
+            matches = [
+                i for i, finding in enumerate(findings)
+                if finding.get("finding_id") == idx
+            ]
+
+            if not matches:
+                raise ValueError(f"Finding ID '{idx}' was not found.")
+
+            idx = matches[0]
+
+        elif not isinstance(idx, int) or isinstance(idx, bool):
+            raise ValueError(
+                "Finding selector must be an integer index or string ID."
+            )
+
         if idx < 0 or idx >= len(findings):
             raise IndexError(f"Finding index {idx} is out of range.")
 
-        findings[idx]["status"] = status
-        findings[idx]["note"] = note
+        finding = findings[idx]
+        previous_status = finding.get("status", "open")
+        finding_id = finding["finding_id"]
 
-        self.con.execute(
-            "UPDATE runs SET findings=? WHERE id=?",
-            (json.dumps(findings), run_id),
-        )
-        self.con.commit()
+        finding["status"] = status
+        finding["note"] = note
+
+        with self.con:
+            self.con.execute(
+                "UPDATE runs SET findings=? WHERE id=?",
+                (json.dumps(findings), run_id),
+            )
+
+            self.con.execute(
+                """
+                INSERT INTO review_audit(
+                    run_id, finding_id, previous_status,
+                    new_status, reviewer, note, changed_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    finding_id,
+                    previous_status,
+                    status,
+                    reviewer.strip(),
+                    note,
+                    time.time(),
+                ),
+            )
 
     def sign_off(self, run_id, engineer):
         """Record final sign-off only after every finding has a review decision."""
@@ -141,6 +227,31 @@ class ReviewStore:
             raise ValueError("Engineer name is required.")
         self.con.execute("UPDATE runs SET signoff=?, signed_at=? WHERE id=?", (engineer.strip(), time.time(), run_id))
         self.con.commit()
+
+    def get_audit_history(self, run_id):
+        """Return review changes for a run, oldest first."""
+        rows = self.con.execute(
+            """
+            SELECT finding_id, previous_status, new_status,
+                   reviewer, note, changed_at
+            FROM review_audit
+            WHERE run_id=?
+            ORDER BY id ASC
+            """,
+            (run_id,),
+        ).fetchall()
+
+        return [
+            {
+                "finding_id": row[0],
+                "previous_status": row[1],
+                "new_status": row[2],
+                "reviewer": row[3],
+                "note": row[4],
+                "changed_at": row[5],
+            }
+            for row in rows
+        ]
 
     # remembered decisions (e.g. "not applicable" persists on the next revision) 
     def remember(self, drawing, finding, reviewer=""):

@@ -1,5 +1,5 @@
 """Shared data records used throughout drawing extraction and review."""
-
+import uuid
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Tuple
 
@@ -21,6 +21,7 @@ class Finding:
     note: str = ""
     confidence: Optional[float] = None
     issue_id: Optional[str] = None
+    finding_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     suggested_verification: Optional[str] = None
 
     def key(self) -> str:
@@ -34,6 +35,7 @@ class Finding:
                 "message": self.message, "location": self.location,
                 "evidence": self.evidence, "status": self.status, "note": self.note,
                 "confidence": self.confidence, "issue_id": self.issue_id,
+                "finding_id": self.finding_id,
                 "suggested_verification": self.suggested_verification}
 
 

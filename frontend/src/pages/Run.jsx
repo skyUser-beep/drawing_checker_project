@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../api.js";
+import { api, formatTime } from "../api.js";
 import FindingCard from "../components/FindingCard.jsx";
 import Preview from "../components/Preview.jsx";
 import ScreeningPanel from "../components/ScreeningPanel.jsx";
@@ -32,6 +32,9 @@ export default function Run() {
   const [selected, setSelected] = useState(null);
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [auditHistory, setAuditHistory] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -40,7 +43,27 @@ export default function Run() {
       setError(e.message);
     }
   }, [id]);
+  const loadAudit = useCallback(async () => {
+    setAuditLoading(true);
+    setAuditError("");
+
+    try {
+      const result = await api.getAuditHistory(id);
+      setAuditHistory(
+        Array.isArray(result.history) ? result.history : []
+      );
+    } catch (e) {
+      setAuditError(e.message);
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [id]);
+
   useEffect(() => { setRun(null); setError(""); setSelected(null); load(); }, [load]);
+  useEffect(() => {
+    setAuditHistory([]);
+    loadAudit();
+  }, [loadAudit]);
 
   const imageBlocked = !!run && run.source_type === "image" && run.validation.status !== "likely_drawing";
   const isCadInspection = !!run && run.image_kind === "cad_inspection";
@@ -78,14 +101,23 @@ export default function Run() {
     return groups;
   }, [visible]);
 
-  async function setStatus(index, status, note) {
+  async function setStatus(findingId, status, note) {
     try {
-      const { finding, counts } = await api.setStatus(run.id, index, status, note);
+      const { finding, counts } = await api.setStatus(
+        run.id,
+        findingId,
+        status,
+        note
+      );
+
       setRun((current) => ({
         ...current,
         counts,
-        findings: current.findings.map((f, i) => (i === index ? finding : f)),
+        findings: current.findings.map((f) =>
+          f.finding_id === findingId ? finding : f
+        ),
       }));
+      await loadAudit();
     } catch (e) {
       toast(e.message, "err");
     }
@@ -170,6 +202,74 @@ export default function Run() {
       </div>
 
       <CheckOutcomeLedger ledger={run.check_outcomes} />
+
+<section className="card audit-panel" style={{ marginBottom: 18 }}>
+  <div className="findings-panel-heading">
+    <div>
+      <div className="eyebrow">REVIEW RECORD</div>
+      <h2>Review Audit History</h2>
+      <p className="hint">
+        Recorded changes to finding review decisions.
+      </p>
+    </div>
+
+    <button
+      className="btn"
+      type="button"
+      onClick={loadAudit}
+      disabled={auditLoading}
+    >
+      {auditLoading ? "Loading..." : "Refresh"}
+    </button>
+  </div>
+
+  {auditError && (
+    <p className="hint" role="alert">
+      Could not load audit history: {auditError}
+    </p>
+  )}
+
+  {!auditError && auditHistory.length === 0 && !auditLoading && (
+    <div className="empty">
+      No review changes recorded yet.
+    </div>
+  )}
+
+  {auditHistory.length > 0 && (
+    <div className="scroll-x">
+      <table>
+        <thead>
+          <tr>
+            <th>Finding ID</th>
+            <th>Status change</th>
+            <th>Reviewer</th>
+            <th>Note</th>
+            <th>Date and time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...auditHistory].reverse().map((entry, index) => (
+            <tr key={`${entry.finding_id}-${entry.changed_at}-${index}`}>
+              <td>
+                <code>{entry.finding_id}</code>
+              </td>
+              <td>
+                <span className="outcome-badge">
+                  {(entry.previous_status || "unknown").replaceAll("_", " ")}
+                  {" → "}
+                  {(entry.new_status || "unknown").replaceAll("_", " ")}
+                </span>
+              </td>
+              <td>{entry.reviewer || "Not specified"}</td>
+              <td>{entry.note || "—"}</td>
+              <td>{formatTime(entry.changed_at) || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
+</section>
 
       <div className="layout">
         <Preview preview={run.preview} image={info} selected={selected} onSelect={choose} />

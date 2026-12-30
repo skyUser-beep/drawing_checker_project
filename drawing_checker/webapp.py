@@ -222,23 +222,74 @@ def create_app(data_dir=DATA_DIR):
         run["check_outcomes"] = load_check_outcomes(data_dir, run_id)
         run.pop("source", None)
         return run
-
-    @app.post("/api/run/{run_id}/finding/{idx}")
-    async def set_status(run_id: int, idx: int, request: Request):
-        """Persist a finding status and optional correction note from the report."""
+    
+    @app.post("/api/run/{run_id}/finding/{finding_ref}")
+    async def set_status(run_id: int, finding_ref: str, request: Request):
+        """Persist a finding status using its index or stable ID."""
         body = await request.json()
+
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found")
+
         try:
-            store.update_finding(run_id, idx, body.get("status", "open"), body.get("note", ""))
-            run = store.get_run(run_id)
-            f = run["findings"][idx]
-            fo = Finding(f["severity"], f["code"], f["title"], f["message"],
-                         tuple(f["location"]) if f["location"] else None, f["evidence"], f["status"], f["note"])
-            if fo.status == "not_applicable":     # remember for the next revision of this drawing
-                store.remember(run["filename"], fo)
+            # Resolve legacy numeric index or stable finding ID.
+            if finding_ref.isdigit():
+                idx = int(finding_ref)
+                if idx < 0 or idx >= len(run["findings"]):
+                    raise IndexError(
+                        f"Finding index {idx} is out of range."
+                    )
+                finding = run["findings"][idx]
+            else:
+                matches = [
+                    f for f in run["findings"]
+                    if f.get("finding_id") == finding_ref
+                ]
+                if not matches:
+                    raise ValueError(
+                        f"Finding ID '{finding_ref}' was not found."
+                    )
+                finding = matches[0]
+
+            selector = (
+                int(finding_ref)
+                if finding_ref.isdigit()
+                else finding_ref
+            )
+
+            store.update_finding(
+                run_id,
+                selector,
+                body.get("status", "open"),
+                body.get("note", ""),
+            )
+
+            updated_run = store.get_run(run_id)
+            f = next(
+                item for item in updated_run["findings"]
+                if item["finding_id"] == finding["finding_id"]
+            )
+
+            fo = Finding(
+                f["severity"],
+                f["code"],
+                f["title"],
+                f["message"],
+                tuple(f["location"]) if f["location"] else None,
+                f["evidence"],
+                f["status"],
+                f["note"],
+                finding_id=f["finding_id"],
+            )
+
+            if fo.status == "not_applicable":
+                store.remember(updated_run["filename"], fo)
+
         except (ValueError, IndexError) as e:
             raise HTTPException(400, str(e))
-        return {"ok": True}
 
+        return {"ok": True, "finding": f}
     
     @app.post("/api/run/{run_id}/signoff")
     async def signoff(run_id: int, request: Request):

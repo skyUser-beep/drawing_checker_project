@@ -11,6 +11,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from typing import Optional
+from pydantic import BaseModel
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -120,6 +121,11 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
     pv_dir = os.path.join(data_dir, "previews")
     os.makedirs(up_dir, exist_ok=True)
     os.makedirs(pv_dir, exist_ok=True)
+
+    class FindingStatusRequest(BaseModel):
+        status: str = "open"
+        note: str = ""
+        reviewer: str = ""
 
     def cache_path(run_id):
         return Path(pv_dir) / f"{run_id}.json"
@@ -296,24 +302,90 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             "check_outcomes": check_outcomes,
         }), encoding="utf-8")
         return {"id": run_id, "validation": status, "counts": counts([f.to_dict() for f in findings])}
+    
+    @app.get("/api/runs/{run_id}/audit")
+    def audit_history(run_id: int):
+        """Return the review audit history for one run."""
+        run = store.get_run(run_id)
 
-    @app.patch("/api/runs/{run_id}/findings/{index}")
-    async def set_status(run_id: int, index: int, request: Request):
-        """Record accept / reject / corrected / not-applicable / reopen for one finding."""
-        body = await request.json()
-        if not store.get_run(run_id):
+        if not run:
             raise HTTPException(404, "Run not found")
+
+        return {
+            "run_id": run_id,
+            "history": store.get_audit_history(run_id),
+        }
+
+    
+    @app.patch("/api/runs/{run_id}/findings/{finding_ref}")
+    async def set_status(
+        run_id: int,
+        finding_ref: str,
+        body: FindingStatusRequest,
+    ):
+        """Update a finding using its index or stable finding ID."""
+
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found")
+
         try:
-            store.update_finding(run_id, index, body.get("status", "open"), body.get("note", ""))
-            run = store.get_run(run_id)
-            f = run["findings"][index]
-            if f["status"] == "not_applicable":      # remembered for the next revision of this drawing
-                store.remember(run["filename"], Finding(
-                    f["severity"], f["code"], f["title"], f["message"],
-                    tuple(f["location"]) if f["location"] else None, f["evidence"], f["status"], f["note"]))
+            if finding_ref.isdigit():
+                index = int(finding_ref)
+                if index < 0 or index >= len(run["findings"]):
+                    raise IndexError(
+                        f"Finding index {index} is out of range."
+                    )
+                finding = run["findings"][index]
+            else:
+                matches = [
+                    f for f in run["findings"]
+                    if f.get("finding_id") == finding_ref
+                ]
+                if not matches:
+                    raise ValueError(
+                        f"Finding ID '{finding_ref}' was not found."
+                        )
+                finding = matches[0]
+
+            store.update_finding(
+                run_id,
+                finding_ref if not finding_ref.isdigit() else int(finding_ref),
+                body.status,
+                body.note,
+                reviewer=body.reviewer,
+            )
+
+            updated_run = store.get_run(run_id)
+            updated_finding = next(
+                f for f in updated_run["findings"]
+                if f["finding_id"] == finding["finding_id"]
+            )
+
+            if updated_finding["status"] == "not_applicable":
+                store.remember(
+                    updated_run["filename"],
+                    Finding(
+                        updated_finding["severity"],
+                        updated_finding["code"],
+                        updated_finding["title"],
+                        updated_finding["message"],
+                        tuple(updated_finding["location"])
+                        if updated_finding["location"] else None,
+                        updated_finding["evidence"],
+                        updated_finding["status"],
+                        updated_finding["note"],
+                        finding_id=updated_finding["finding_id"],
+                    ),
+                )
+
         except (ValueError, IndexError) as exc:
             raise HTTPException(400, str(exc))
-        return {"finding": run["findings"][index], "counts": counts(run["findings"])}
+
+        return {
+            "finding": updated_finding,
+            "counts": counts(updated_run["findings"]),
+        }
 
     @app.post("/api/runs/{run_id}/signoff")
     async def signoff(run_id: int, request: Request):

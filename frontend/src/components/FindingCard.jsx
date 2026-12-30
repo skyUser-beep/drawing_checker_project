@@ -9,6 +9,7 @@ const ACTIONS = [
 ];
 
 export default function FindingCard({ finding, index, selected, onSelect, onStatus }) {
+  const findingId = finding.finding_id;
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState(finding.note || "");
   const resolved = finding.status !== "open";
@@ -21,13 +22,13 @@ export default function FindingCard({ finding, index, selected, onSelect, onStat
       return;
     }
     setEditing(false);
-    onStatus(index, status, "");
+    onStatus(findingId, status, "");
   };
 
   const saveCorrection = () => {
     if (!note.trim()) return;
     setEditing(false);
-    onStatus(index, "corrected", note.trim());
+    onStatus(findingId, "corrected", note.trim());
   };
 
   return (
@@ -56,7 +57,7 @@ export default function FindingCard({ finding, index, selected, onSelect, onStat
             {label}
           </button>
         ))}
-        {resolved && <button onClick={() => onStatus(index, "open", "")}>Reopen</button>}
+        {resolved && <button onClick={() => onStatus(findingId, "open", "")}>Reopen</button>}
       </div>
 
       {editing && (

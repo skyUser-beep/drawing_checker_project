@@ -39,8 +39,11 @@ export const api = {
     request(`/api/runs/${id}/confirm-drawing`, json("POST", { engineer })),
   run: (id) => request(`/api/runs/${id}`),
   deleteRun: (id) => request(`/api/runs/${id}`, { method: "DELETE" }),
-  setStatus: (id, index, status, note = "") =>
-    request(`/api/runs/${id}/findings/${index}`, json("PATCH", { status, note })),
+  setStatus: (id, findingId, status, note = "") =>
+    request(
+      `/api/runs/${id}/findings/${encodeURIComponent(findingId)}`,
+      json("PATCH", { status, note })
+    ),
   signOff: (id, engineer) => request(`/api/runs/${id}/signoff`, json("POST", { engineer })),
   history: () => request("/api/history"),
   addHistory(file, drawingId, category) {
@@ -51,6 +54,8 @@ export const api = {
     return request("/api/history", { method: "POST", body: form });
   },
   deleteHistory: (id) => request(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  getAuditHistory: (id) =>
+    request(`/api/runs/${id}/audit`),
 };
 
 export const formatTime = (seconds) =>
