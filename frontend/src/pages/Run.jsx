@@ -242,6 +242,7 @@ export default function Run() {
       </div>
 
       <CheckOutcomeLedger ledger={run.check_outcomes} />
+      <HistoricalSimilarity matches={run.history_matches} />
 
 <section className="card audit-panel" style={{ marginBottom: 18 }}>
   <div className="findings-panel-heading">
@@ -514,15 +515,82 @@ export default function Run() {
   );
 }
 
+function HistoricalSimilarity({ matches }) {
+  if (!Array.isArray(matches)) return null;
+
+  const signalValue = (value) =>
+    value == null ? "Not compared" : Number(value).toFixed(5);
+
+  return (
+    <section className="card" style={{ marginBottom: 18 }}>
+      <div className="eyebrow">LOCAL APPROVED REFERENCES</div>
+      <h2>Historical similarity</h2>
+
+      <p className="hint">
+        These heuristic scores rank retrieval candidates only. They are not
+        confidence values, proof of correctness, or drawing approval; all
+        differences need engineering review.
+      </p>
+
+      {matches.length === 0 ? (
+        <div className="hint">
+          No approved references met the similarity filters.
+        </div>
+      ) : (
+        <div className="scroll-x">
+          <table>
+            <thead>
+              <tr>
+                <th>Approved reference</th>
+                <th>Heuristic score</th>
+                <th>Size difference</th>
+                <th>Circular layout difference</th>
+                <th>Dimension pattern difference</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {matches.map((match) => (
+                <tr key={match.id}>
+                  <td>{match.id}</td>
+                  <td>{Number(match.score).toFixed(1)} / 100</td>
+                  <td>
+                    {signalValue(match.signals?.size_relative_difference)}
+                  </td>
+                  <td>
+                    {signalValue(match.signals?.circle_layout_difference)}
+                  </td>
+                  <td>
+                    {signalValue(match.signals?.dimension_pattern_difference)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <p className="hint">
+        Lower component differences rank closer. The combined heuristic score
+        is 100 / (1 + total difference).
+      </p>
+    </section>
+  );
+}
+
 function CheckOutcomeLedger({ ledger }) {
   if (!ledger) {
     return (
-      <section className="check-outcomes check-outcomes-unavailable" aria-label="Check outcomes">
+      <section
+        className="check-outcomes check-outcomes-unavailable"
+        aria-label="Check outcomes"
+      >
         <div>
           <div className="eyebrow">CHECK OUTCOMES</div>
           <h2>Rule execution ledger unavailable</h2>
           <p>
-            This run predates outcome tracking. No pass, fail, or skipped states are inferred.
+            This run predates outcome tracking. No pass, fail, or skipped states
+            are inferred.
           </p>
         </div>
       </section>
@@ -531,44 +599,74 @@ function CheckOutcomeLedger({ ledger }) {
 
   const summary = ledger.summary || {};
   const checks = Array.isArray(ledger.checks) ? ledger.checks : [];
+
   return (
     <section className="check-outcomes" aria-label="Check outcomes">
       <div className="check-outcomes-heading">
         <div>
           <div className="eyebrow">CHECK OUTCOMES</div>
           <h2>Rule execution ledger</h2>
-          <p>Pass/fail outcomes are separate from finding review decisions.</p>
+          <p>
+            Pass/fail outcomes are separate from finding review decisions.
+          </p>
         </div>
-        <span className="check-outcomes-total">{summary.total || 0} checks tracked</span>
+
+        <span className="check-outcomes-total">
+          {summary.total || 0} checks tracked
+        </span>
       </div>
+
       <div className="check-outcomes-summary">
         {OUTCOME_STATUSES.map(([key, label]) => (
-          <div className={`outcome-count outcome-${key}`} key={key}>
-            <b>{summary[key] || 0}</b><span>{label}</span>
+          <div
+            className={`outcome-count outcome-${key}`}
+            key={key}
+          >
+            <b>{summary[key] || 0}</b>
+            <span>{label}</span>
           </div>
         ))}
       </div>
+
       <details className="check-outcomes-details">
-        <summary>View check register <span>{checks.length} rules</span></summary>
+        <summary>
+          View check register <span>{checks.length} rules</span>
+        </summary>
+
         <div className="scroll-x">
           <table>
             <thead>
-              <tr><th>Rule</th><th>Check</th><th>Outcome</th><th>Findings</th><th>Coverage note</th></tr>
+              <tr>
+                <th>Rule</th>
+                <th>Check</th>
+                <th>Outcome</th>
+                <th>Findings</th>
+                <th>Coverage note</th>
+              </tr>
             </thead>
+
             <tbody>
               {checks.map((check) => (
                 <tr key={check.code}>
-                  <td><code>{check.code}</code></td>
-                  <td>{check.title}</td>
+                  <td>{check.code}</td>
+                  <td>{check.name}</td>
                   <td>
-                    <span className={`outcome-badge outcome-${check.status}`}>
-                      {(check.status || "unknown").replaceAll("_", " ")}
-                    </span>
+                    <Pill tone="gray">
+                      {check.outcome || "Unknown"}
+                    </Pill>
                   </td>
-                  <td>{check.finding_count}</td>
-                  <td>{check.reason || "—"}</td>
+                  <td>{check.findings_count ?? 0}</td>
+                  <td>{check.coverage_note || "—"}</td>
                 </tr>
               ))}
+
+              {checks.length === 0 && (
+                <tr>
+                  <td colSpan={5}>
+                    No check details available.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -576,6 +674,7 @@ function CheckOutcomeLedger({ ledger }) {
     </section>
   );
 }
+
 
 const Row = ({ label, value }) => (
   <>

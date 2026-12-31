@@ -467,8 +467,16 @@ class CheckOutcomeCollector:
         has_quantity = any(
             _QUANTITY.search(text.replace("<>", ""))
             for text in (
-                [t.text for t in data.texts]
-                + [value for d in dims for value in (d.text_override, d.display_text) if value]
+                [
+                    t.text for t in data.texts
+                    if getattr(t, "space", "model") == "model"
+                ]
+                + [
+                    value
+                    for d in dims
+                    for value in (d.text_override, d.display_text)
+                    if value
+                ]
             )
         )
         outline_segments = any(line.layer.upper() in outlines for line in data.lines) or any(

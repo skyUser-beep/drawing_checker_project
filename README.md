@@ -209,7 +209,9 @@ python -m drawing_checker.ai.benchmark benchmarks/reference_drawings --json resu
 
 ## Approved drawing history
 
-History comparison applies to DXF-derived data only. It stores a feature summary (bounding-box dimensions, circle diameters, and material) in SQLite. Similar references must have the same category and bounding-box dimensions within the configured relative size tolerance. The defaults select up to five references, require at least three similar approved drawings before reporting differences, and use a 25% size tolerance.
+History comparison applies to DXF-derived data only. It stores a feature summary (bounding-box dimensions, circle diameters and layout, dimension patterns, units, and material) in SQLite. Candidate references must have the same category and both bounding-box dimensions within the configured relative size tolerance; when the current drawing has a unit value, reference units must match it. Candidates are ranked by size difference, normalized pairwise distances between extracted circular-entity centers, and dimension-type/tolerance-count differences when those features are available. Circle diameter and material are checked for deviations after retrieval; they are not similarity-ranking inputs. The defaults select up to five references, require at least three similar approved drawings before reporting differences, and use a 25% size tolerance.
+
+HTML, PDF, and web review reports show each retrieved reference with a heuristic 0–100 ranking score and the size, circular-layout, and dimension-pattern difference signals. The score is a rank aid, not a probability, confidence value, or approval decision; missing signals are shown as not compared.
 
 Once enough references are available, the checker can suggest `H001` when a hole diameter does not occur in the similar references, or `H002` when the material differs. These are suggestions only: history comparison never replaces values or auto-corrects a drawing.
 
@@ -225,9 +227,9 @@ The web history library accepts DXF files and supports listing and removing refe
 
 The web application stores runs, findings, decisions, and sign-off records in SQLite under `data/` by default. Findings can be accepted, rejected, marked corrected with a note, marked not applicable, or reopened. A not-applicable decision can be remembered for matching findings on a later run of the same drawing.
 
-The web report shows a drawing preview, finding locations where available, severity/status counts, extracted title-block values, OCR text, dimension candidates, and image geometry candidates. The desktop app provides a preview, finding table, status actions, HTML report export, approved-history insertion, and sign-off.
+The web report shows a drawing preview, finding locations where available, severity/status counts, extracted title-block values, OCR text, dimension candidates, and image geometry candidates. HTML/PDF reports identify each finding by its stable ID and summarize revision comparison findings. The web PDF also includes recorded reviewer decisions, reviewer names, and notes. The desktop app provides a preview, finding table, status actions, HTML report export, approved-history insertion, and sign-off.
 
-Sign-off requires an engineer name and no open ERROR findings. The web and desktop workflows also require confirmed image validation for raster sign-off. The React interface supports a named manual confirmation for an uncertain 2D image; the CAD-inspection workflow is separate and cannot use 2D sign-off. Warnings and suggestions do not by themselves block sign-off.
+Sign-off requires an engineer name and a review decision for every finding (no findings left open). The web and desktop workflows also require confirmed image validation for raster sign-off. The React interface supports a named manual confirmation for an uncertain 2D image; the CAD-inspection workflow is separate and cannot use 2D sign-off. Final approval remains a human engineering responsibility.
 
 The command-line interface writes HTML reports and optionally JSON for a single check. Batch runs write per-file HTML and JSON reports plus `summary.csv`.
 

@@ -1,9 +1,0 @@
-﻿file,category,errors,warnings,suggestions,result
-approved_1.dxf,default,0,2,12,CHECK
-approved_2.dxf,default,0,2,12,CHECK
-approved_3.dxf,default,0,2,12,CHECK
-invalid.dxf,default,,,,FAILED: File 'C:\Users\PLC\Downloads\drawing_checker_project\test_data\bulk_input\invalid.dxf' is not a DXF file.
-nested\approved_4.dxf,default,0,2,12,CHECK
-nested\part.dxf,default,0,2,12,CHECK
-nested2\part.dxf,default,0,2,12,CHECK
-part.dxf,default,0,2,12,CHECK

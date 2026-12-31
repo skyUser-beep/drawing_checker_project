@@ -318,5 +318,8 @@ def verify(
             cfg,
         )
 
+    from .ai.recommendation_engine import generate_recommendations
+    findings.extend(generate_recommendations(findings))
+
     findings.sort(key=lambda f: ORDER[f.severity])
     return data, findings, n_refs

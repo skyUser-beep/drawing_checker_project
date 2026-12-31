@@ -433,8 +433,8 @@ class HistoryDB:
         except sqlite3.Error:
             raise
     
-    def similar(self, category, feats, size_tol, k):
-        """Return approved drawings ranked by size and available circle layout."""
+    def similar_with_scores(self, category, feats, size_tol, k):
+        """Return ranked approved references with transparent heuristic score details."""
         rows = self.con.execute(
             "SELECT id, features FROM drawings WHERE category=? AND approved=1",
             (category,),
@@ -480,21 +480,22 @@ class HistoryDB:
             if dw > size_tol or dh > size_tol:
                 continue
 
-            size_score = dw + dh
+            size_difference = dw + dh
             geometry_score = 0.0
+            geometry_difference = None
 
             reference_layout = f.get("circle_layout")
 
-            # Geometry is only an additional ranking signal.
-            # Missing geometry in either record keeps size-only compatibility.
+            # Missing geometry in either record keeps the legacy ranking neutral.
             if current_layout and reference_layout:
                 if len(current_layout) == len(reference_layout):
-                    geometry_score = sum(
+                    geometry_difference = sum(
                         abs(a - b)
                         for a, b in zip(current_layout, reference_layout)
                     ) / max(len(current_layout), 1)
                 else:
-                    geometry_score = 1.0
+                    geometry_difference = 1.0
+                geometry_score = geometry_difference
 
             reference_dimensions = f.get("dimension_patterns")
             dimension_score = _dimension_similarity(
@@ -503,22 +504,85 @@ class HistoryDB:
             )
             
             total_score = (
-                size_score
+                size_difference
                 + geometry_score
                 + dimension_score
             )
 
-            scored.append((total_score, did, f))
+            scored.append((
+                total_score,
+                did,
+                f,
+                {
+                    "size_relative_difference": round(size_difference, 5),
+                    "circle_layout_difference": (
+                        round(geometry_difference, 5)
+                        if geometry_difference is not None else None
+                    ),
+                    "dimension_pattern_difference": (
+                        round(dimension_score, 5)
+                        if current_dimensions is not None
+                        and reference_dimensions is not None else None
+                    ),
+                },
+            ))
 
         scored.sort(key=lambda item: (item[0], item[1]))
 
-        return [(did, features) for _, did, features in scored[:k]]
+        return [
+            {
+                "id": did,
+                "features": features,
+                "score": round(100 / (1 + distance), 1),
+                "total_difference": round(distance, 5),
+                "signals": signals,
+            }
+            for distance, did, features, signals in scored[:k]
+        ]
+
+    def similar(self, category, feats, size_tol, k):
+        """Return approved drawings ranked by size and available circle layout."""
+        return [
+            (match["id"], match["features"])
+            for match in self.similar_with_scores(category, feats, size_tol, k)
+        ]
 
 def compare_history(data, cfg, category, db):
     """Suggest review when similar approved drawings differ from the current part."""
     hc = cfg["history"]
     feats = _features(data, cfg)
-    refs = db.similar(category, feats, hc["size_similarity"], hc["top_k"])
+    if callable(getattr(db, "similar_with_scores", None)):
+        matches = db.similar_with_scores(
+            category, feats, hc["size_similarity"], hc["top_k"]
+        )
+    else:
+        # Preserve compatibility with existing HistoryDB-like adapters.
+        matches = [
+            {
+                "id": drawing_id,
+                "features": reference,
+                "score": None,
+                "total_difference": None,
+                "signals": {
+                    "size_relative_difference": None,
+                    "circle_layout_difference": None,
+                    "dimension_pattern_difference": None,
+                },
+            }
+            for drawing_id, reference in db.similar(
+                category, feats, hc["size_similarity"], hc["top_k"]
+            )
+        ]
+    data.history_matches = [
+        {
+            "id": match["id"],
+            "score": match["score"],
+            "total_difference": match["total_difference"],
+            "signals": match["signals"],
+        }
+        for match in matches
+    ]
+    refs = [(match["id"], match["features"]) for match in matches]
     if len(refs) < hc["min_refs"]:
         return [], len(refs)
     out = []

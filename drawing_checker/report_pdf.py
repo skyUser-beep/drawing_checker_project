@@ -40,7 +40,8 @@ def _e(value):
 
 
 def build_pdf(path, *, title, category, findings, preview=None, title_block=None, units="",
-              signoff=None, source_type="", check_outcomes=None):
+              signoff=None, source_type="", check_outcomes=None, audit_history=None,
+              history_matches=None):
     """Create ``path`` (a .pdf) and return it."""
     import pymupdf
     open_counts = {k: sum(f["severity"] == k and f["status"] == "open" for f in findings)
@@ -57,6 +58,8 @@ def build_pdf(path, *, title, category, findings, preview=None, title_block=None
             extra += f"<br/>Standard reference: {_e(f['standard_reference'])}"
         if f.get("note"):
             extra += f"<br/>Engineer note: {_e(f['note'])}"
+        if f.get("finding_id"):
+            extra += f"<br/>Finding ID: {_e(f['finding_id'])}"
         rows.append(
             f"<tr><td>{number}</td><td style='color:{colour}'><b>{f['severity']}</b></td><td>{_e(f['code'])}</td>"
             f"<td><b>{_e(f['title'])}</b><br/>{_e(f['message'])}{extra}</td>"
@@ -94,6 +97,89 @@ def build_pdf(path, *, title, category, findings, preview=None, title_block=None
         )
     else:
         outcome_section = ""
+    if history_matches is not None:
+        history_rows = []
+        for match in history_matches:
+            signals = match.get("signals") or {}
+            score = match.get("score")
+            score_text = f"{score:.1f}/100" if isinstance(score, (int, float)) else "n/a"
+
+            def describe_signal(label, value):
+                return f"{label}: {value:.5f}" if value is not None else f"{label}: not compared"
+
+            signal_text = "; ".join((
+                describe_signal("Size", signals.get("size_relative_difference")),
+                describe_signal("Circular layout", signals.get("circle_layout_difference")),
+                describe_signal("Dimension pattern", signals.get("dimension_pattern_difference")),
+            ))
+            history_rows.append(
+                f"<tr><td>{_e(match.get('id'))}</td>"
+                f"<td>{_e(score_text)}</td><td>{_e(signal_text)}</td></tr>"
+            )
+        history_rows_html = "".join(history_rows) or (
+            "<tr><td colspan='3'>No approved references met the similarity filters.</td></tr>"
+        )
+        history_section = (
+            "<h2>Historical similarity</h2>"
+            "<p>References are retrieval aids, not proof of correctness or approval. "
+            "The heuristic score ranks candidates; it is not a probability or confidence value. "
+            "Smaller difference signals rank closer.</p>"
+            "<table width='100%' border='1' cellpadding='4'>"
+            "<tr><td><b>Approved reference</b></td><td><b>Heuristic score</b></td>"
+            "<td><b>Ranking-signal differences</b></td></tr>"
+            f"{history_rows_html}</table>"
+        )
+    else:
+        history_section = ""
+
+    revision_findings = [
+        finding for finding in findings
+        if str(finding.get("code", "")).startswith("REV")
+    ]
+    if revision_findings:
+        revision_rows = "".join(
+            f"<tr><td>{_e(finding.get('code'))}</td>"
+            f"<td><b>{_e(finding.get('title'))}</b><br/>{_e(finding.get('message'))}</td></tr>"
+            for finding in revision_findings
+        )
+        revision_section = (
+            "<h2>Revision comparison summary</h2>"
+            f"<p>{len(revision_findings)} comparison item(s); changes are review prompts, "
+            "not automatic approval or rejection.</p>"
+            "<table width='100%' border='1' cellpadding='4'>"
+            f"<tr><td><b>Code</b></td><td><b>Comparison item</b></td></tr>{revision_rows}</table>"
+        )
+    else:
+        revision_section = ""
+
+    if audit_history is not None:
+        audit_rows = []
+        for entry in audit_history:
+            changed_at = entry.get("changed_at")
+            changed_text = (
+                datetime.fromtimestamp(changed_at).strftime("%Y-%m-%d %H:%M:%S")
+                if changed_at is not None else "n/a"
+            )
+            audit_rows.append(
+                f"<tr><td>{_e(entry.get('finding_id'))}</td>"
+                f"<td>{_e(entry.get('previous_status'))} -&gt; {_e(entry.get('new_status'))}</td>"
+                f"<td>{_e(entry.get('reviewer'))}</td><td>{_e(entry.get('note'))}</td>"
+                f"<td>{_e(changed_text)}</td></tr>"
+            )
+        audit_rows_html = "".join(audit_rows) or (
+            "<tr><td colspan='5'>No review changes recorded.</td></tr>"
+        )
+        audit_section = (
+            "<h2>Review audit history</h2>"
+            "<table width='100%' border='1' cellpadding='4'>"
+            "<tr><td><b>Finding ID</b></td><td><b>Status change</b></td>"
+            "<td><b>Reviewer</b></td><td><b>Decision note</b></td><td><b>Changed at</b></td></tr>"
+            f"{audit_rows_html}"
+            "</table>"
+        )
+    else:
+        audit_section = ""
+
     approval = (f"Signed off by {_e(signoff)}." if signoff else
                 "Final engineering approval: pending. This report only recommends; the responsible engineer "
                 "reviews and releases the drawing.")
@@ -112,6 +198,9 @@ def build_pdf(path, *, title, category, findings, preview=None, title_block=None
 <b style='color:{SEVERITY_COLOUR["SUGGESTION"]}'>{open_counts['SUGGESTION']} open suggestions</b></p>
 <p>{approval}</p>
 {image_html}
+{history_section}
+{audit_section}
+{revision_section}
 <h2>Findings ({len(findings)})</h2>
 <table width='100%' border='1' cellpadding='4'>
 <tr><td><b>#</b></td><td><b>Severity</b></td><td><b>Code</b></td><td><b>Finding</b></td><td><b>Status</b></td></tr>

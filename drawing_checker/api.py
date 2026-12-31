@@ -203,6 +203,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             "title_block": data.title_block, "units": data.units, "source_type": data.source,
             "image_kind": data.image_kind,
             "n_refs": n_refs, "notes": data.notes,
+            "history_matches": data.history_matches,
             "validation": {"status": status, "message": message},
             "check_outcomes": check_outcomes,
         }), encoding="utf-8")
@@ -229,8 +230,9 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         extra = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
             "preview": {"type": "none", "content": ""}, "image": None, "title_block": {}, "units": "",
             "source_type": "", "n_refs": 0, "notes": [], "validation": {"status": "not_checked", "message": ""},
-            "check_outcomes": None}
+            "check_outcomes": None, "history_matches": None}
         extra.setdefault("check_outcomes", None)
+        extra.setdefault("history_matches", None)
         return {"id": run["id"], "filename": run["filename"], "category": run["category"],
                 "created": run["created"], "signoff": run["signoff"],
                 "signed_at": run["signed_at"], "image_kind": run["image_kind"],
@@ -389,7 +391,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
 
     @app.post("/api/runs/{run_id}/signoff")
     async def signoff(run_id: int, request: Request):
-        """Sign off a run. Blocked while errors are open or an image is not confirmed as a drawing."""
+        """Sign off only after every finding is reviewed and any image is confirmed as a drawing."""
         body = await request.json()
         run = store.get_run(run_id)
         if not run:
@@ -425,7 +427,9 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         build_pdf(str(out), title=run["filename"], category=run["category"], findings=run["findings"],
                   preview=info.get("preview"), title_block=info.get("title_block"), units=info.get("units", ""),
                   signoff=run["signoff"], source_type=info.get("source_type", ""),
-                  check_outcomes=info.get("check_outcomes"))
+                  check_outcomes=info.get("check_outcomes"),
+                  audit_history=store.get_audit_history(run_id),
+                  history_matches=info.get("history_matches"))
         stem = os.path.splitext(os.path.basename(run["filename"]))[0] or "drawing"
         return FileResponse(out, media_type="application/pdf", filename=f"{stem}_report.pdf")
 

@@ -18,7 +18,8 @@ _GENERAL_RADIUS_NOTE = re.compile(
     r"FILLET|RADII|ALL\s+(?:CORNERS|BENDS|EDGES)|TYP(?:ICAL)?\.?\s*R\s*\d|UNLESS.{0,60}\bR\s?\d", re.IGNORECASE)
 _PATTERN_NOTE = re.compile(r"PCD|BOLT\s+CIRCLE|EQ\.?\s*SP|EQUALLY\s+SPACED|BOLT\s+PATTERN|HOLE\s+PATTERN", re.IGNORECASE)
 _ANGLE_NOTE = re.compile(
-    r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:°|DEG(?:REES)?\b)", re.IGNORECASE
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:\u00b0|DEG(?:REES)?\b)",
+    re.IGNORECASE
 )
 
 
@@ -33,40 +34,48 @@ def _tol(cfg, size=0.0):
 
 
 def displayed_number(dim):
-    """The number an engineer reads on a dimension: the typed override if there is one, else the geometry.
-
-    The rendered block text (``display_text``) is deliberately not used: CAD tools differ in how they
-    format it (ezdxf writes 100 as "10000"), while an override is text a person typed.
-    """
+    """Return the displayed nominal dimension value."""
     text = dim.text_override
+
     if text and text.strip() not in ("", "<>"):
         nominal_text = re.sub(
-            r"(?:±|\+/-)\s*\d*\.?\d+|"
-            r"[+\-−]\s*\d*\.?\d+(?:\s*(?:/\s*|\s+)[+\-−]\s*\d*\.?\d+)?",
+            r"(?:\u00b1|\+/-)\s*\d*\.?\d+|"
+            r"[+\-\u2212]\s*\d*\.?\d+"
+            r"(?:\s*(?:/\s*|\s+)[+\-\u2212]\s*\d*\.?\d+)?",
             "",
             text.replace("<>", ""),
         )
+
         match = _NUMBER.search(nominal_text)
+
         if match:
             return float(match.group())
-    return dim.measurement
 
+    return dim.measurement
 
 def _tolerance_bounds(dim):
     """Return explicit dimension bounds; unknown CAD tolerance stays conservative."""
     text = dim.text_override or ""
-    symmetric = re.search(r"(?:±|%%p|\+/-)\s*(\d+(?:\.\d*)?|\.\d+)", text)
+
+    symmetric = re.search(
+        r"(?:\u00b1|%%p|\+/-)\s*(\d+(?:\.\d*)?|\.\d+)",
+        text,
+    )
+
     if symmetric:
         value = float(symmetric.group(1))
         return -value, value, False
+
     asymmetric = re.search(
-        r"\+\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:/\s*)?[-−]\s*(\d+(?:\.\d*)?|\.\d+)",
+        r"\+\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:/\s*)?[-\u2212]\s*"
+        r"(\d+(?:\.\d*)?|\.\d+)",
         text,
     )
+
     if asymmetric:
         return -float(asymmetric.group(2)), float(asymmetric.group(1)), False
-    return 0.0, 0.0, bool(dim.has_tolerance)
 
+    return 0.0, 0.0, bool(dim.has_tolerance)
 
 def _measured_points(data):
     """Points that linear, aligned and ordinate dimensions measure between."""
@@ -387,52 +396,140 @@ def check_dimension_chains(data, cfg):
 
 #  D005
 def check_hole_quantities(data, cfg):
-    """D005: a '4X Ø10' style callout disagrees with the number of such holes drawn."""
+    """D005: compare model-space hole callouts with extracted model-space circles.
+
+    Paper-space callouts are excluded because their coordinates and view
+    relationships cannot currently be mapped reliably to model-space geometry.
+    """
     if not _check_enabled(cfg, "hole_quantity"):
         return []
-    texts = [t.text for t in data.texts] + [x for d in data.dims for x in (d.text_override, d.display_text) if x]
-    seen, out = set(), []
+
+    texts = [
+        t.text for t in data.texts
+        if getattr(t, "space", "model") == "model"
+    ]
+
+    texts += [
+        value
+        for d in data.dims
+        for value in (d.text_override, d.display_text)
+        if value
+    ]
+
+    seen = set()
+    out = []
+
     for text in texts:
         for match in _QUANTITY.finditer(text.replace("<>", "")):
-            count, diameter = int(match.group(1)), float(match.group(2))
-            if (count, diameter) in seen:
+            count = int(match.group(1))
+            diameter = float(match.group(2))
+
+            key = (count, diameter)
+            if key in seen:
                 continue
-            seen.add((count, diameter))
-            drawn = sum(1 for c in data.circles if abs(c.diameter - diameter) <= _tol(cfg, diameter))
+            seen.add(key)
+
+            drawn = sum(
+                1 for circle in data.circles
+                if abs(circle.diameter - diameter) <= _tol(cfg, diameter)
+            )
+
+            # No matching circles may mean another view or an unextracted feature.
             if drawn == 0 or drawn == count:
-                continue         # 0: the hole may be shown only in a section/other view
+                continue
+
             severity = "WARNING" if drawn < count else "SUGGESTION"
+
             out.append(Finding(
-                severity, "D005", "Hole quantity callout does not match the drawing",
-                f"The callout '{match.group(0).strip()}' states {count} holes, but {drawn} circle(s) of "
-                f"\u00d8{diameter:g} are drawn.",
+                severity,
+                "D005",
+                "Hole quantity callout does not match the drawing",
+                f"The callout '{match.group(0).strip()}' states {count} holes, "
+                f"but {drawn} matching model-space circle(s) are drawn.",
                 evidence=f"callout={count}, drawn={drawn}",
-                suggested_verification="Check whether the other holes are shown in another view, or correct the "
-                                       "callout."))
+                suggested_verification=(
+                    "Check other drawing views and confirm whether all holes "
+                    "are represented by extracted model-space circles."
+                ),
+            ))
+
     return out
 
-
-#  D006
+# D006
 def check_hole_positions(data, cfg):
-    """D006: a hole centre is not fixed in X and/or Y by any dimension."""
+    """D006: conservatively check whether hole centres have X and Y location dimensions.
+
+    Only horizontal/vertical linear dimensions with an endpoint matching
+    the hole centre are accepted as location evidence.
+
+    Pattern notes are not treated as automatic proof because their scope
+    and relationship to individual holes cannot currently be established.
+    """
     if not data.circles or not _check_enabled(cfg, "hole_position"):
         return []
-    if any(_PATTERN_NOTE.search(t.text) for t in data.texts):
-        return []                  # patterns (PCD, equally spaced) are located by a note
-    points = _measured_points(data)
+
     tol = _tol(cfg, max(c.radius for c in data.circles))
     out = []
+
     for circle in data.circles:
-        x_ok, y_ok = _is_located(circle.center, points, tol)
+        x_ok = False
+        y_ok = False
+
+        for dim in data.dims:
+            if dim.dtype != "linear" or len(dim.key_points) < 3:
+                continue
+
+            if dim.angle is None:
+                continue
+
+            angle = float(dim.angle) % 180.0
+            endpoints = dim.key_points[1:3]
+
+            # A dimension endpoint must coincide with the hole centre,
+            # not merely share one coordinate with an unrelated feature.
+            endpoint_matches = any(
+                abs(circle.center[0] - point[0]) <= tol
+                and abs(circle.center[1] - point[1]) <= tol
+                for point in endpoints
+            )
+
+            if not endpoint_matches:
+                continue
+
+            if min(angle, 180.0 - angle) <= 1.0:
+                x_ok = True
+            elif abs(angle - 90.0) <= 1.0:
+                y_ok = True
+
+            if x_ok and y_ok:
+                break
+
         if x_ok and y_ok:
             continue
-        axis = "X and Y" if not x_ok and not y_ok else ("X" if not x_ok else "Y")
+
+        axis = (
+            "X and Y" if not x_ok and not y_ok
+            else ("X" if not x_ok else "Y")
+        )
+
         out.append(Finding(
-            "SUGGESTION", "D006", "Hole position not fully dimensioned",
-            f"The centre of the \u00d8{circle.diameter:g} hole at ({circle.center[0]:.1f}, {circle.center[1]:.1f}) "
-            f"is not located in {axis} by any dimension.",
-            location=circle.center, evidence=f"missing axis: {axis}",
-            suggested_verification="Dimension the hole centre from an edge or datum, or add a pattern note."))
+            "SUGGESTION",
+            "D006",
+            "Hole position needs dimension verification",
+            (
+                f"The centre of the \u00d8{circle.diameter:g} hole at "
+                f"({circle.center[0]:.1f}, {circle.center[1]:.1f}) "
+                f"has no matching {axis} location dimension detected."
+            ),
+            location=circle.center,
+            evidence=f"missing axis: {axis}",
+            suggested_verification=(
+                "Verify the hole centre dimensions from the intended datum. "
+                "If a PCD or equally-spaced pattern note defines its position, "
+                "confirm that the note applies to this hole pattern."
+            ),
+        ))
+
     return _cap(out, 10, "D006", "holes with incomplete position")
 
 

@@ -1,7 +1,16 @@
 """Store finding decisions, review runs, and sign-off records in SQLite."""
-import json, os, sqlite3, time, uuid
+import json, os, sqlite3, time, uuid, threading, functools
 
 STATUSES = ("open", "accepted", "rejected", "not_applicable", "corrected")
+
+def synchronized(method):
+    """Serialize access to the shared SQLite connection."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._db_lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
 
 
 class ReviewStore:
@@ -9,8 +18,9 @@ class ReviewStore:
 
     def __init__(self, path="reviews.db"):
         """Open the review database and create its tables when needed."""
+        self._db_lock = threading.RLock()
         existing_database = path != ":memory:" and os.path.isfile(path)
-        self.con = sqlite3.connect(path, check_same_thread=False)
+        self.con = sqlite3.connect(path, check_same_thread=False, timeout=30)
         self.con.executescript("""
         CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT, category TEXT,
             created REAL, findings TEXT, source TEXT, signoff TEXT, signed_at REAL,
@@ -51,6 +61,7 @@ class ReviewStore:
             self.con.commit()
 
     # runs
+    @synchronized
     def save_run(self, filename, category, findings, source="", image_kind="drawing"):
         """Save a verification run and return its database ID."""
         if image_kind not in ("drawing", "cad_inspection"):
@@ -70,6 +81,7 @@ class ReviewStore:
         self.con.commit()
         return cur.lastrowid
 
+    @synchronized
     def get_run(self, run_id):
         """Return one run and ensure every finding has a stable ID."""
         r = self.con.execute(
@@ -81,7 +93,7 @@ class ReviewStore:
         if not r:
             return None
 
-        findings = json.loads(r[4])
+        findings = json.loads(r[4] or "[]")
         changed = False
         seen_ids = set()
 
@@ -114,11 +126,13 @@ class ReviewStore:
             "image_kind": r[8],
         }
 
+    @synchronized
     def list_runs(self, limit=50):
         """Return recent run summaries for the GUI and web run-history page."""
         return self.con.execute("SELECT id,filename,category,created,signoff,image_kind FROM runs "
                                 "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
 
+    @synchronized
     def delete_run(self, run_id):
         run = self.get_run(run_id)
         
@@ -137,6 +151,7 @@ class ReviewStore:
 
         return source
     
+    @synchronized
     def update_finding(self, run_id, idx, status, note="", reviewer=""):
         """Update a finding and record its review audit history."""
         run = self.get_run(run_id)
@@ -200,6 +215,7 @@ class ReviewStore:
                 ),
             )
 
+    @synchronized
     def sign_off(self, run_id, engineer):
         """Record final sign-off only after every finding has a review decision."""
         run = self.get_run(run_id)
@@ -228,6 +244,7 @@ class ReviewStore:
         self.con.execute("UPDATE runs SET signoff=?, signed_at=? WHERE id=?", (engineer.strip(), time.time(), run_id))
         self.con.commit()
 
+    @synchronized
     def get_audit_history(self, run_id):
         """Return review changes for a run, oldest first."""
         rows = self.con.execute(
@@ -254,12 +271,14 @@ class ReviewStore:
         ]
 
     # remembered decisions (e.g. "not applicable" persists on the next revision) 
+    @synchronized
     def remember(self, drawing, finding, reviewer=""):
         """Persist a decision key for reuse on a later run of the same drawing."""
         self.con.execute("INSERT OR REPLACE INTO decisions VALUES(?,?,?,?,?,?)",
                          (drawing, finding.key(), finding.status, finding.note, reviewer, time.time()))
         self.con.commit()
 
+    @synchronized
     def apply_remembered(self, drawing, findings):
         """Apply previously stored decisions to matching findings in place."""
         for f in findings:

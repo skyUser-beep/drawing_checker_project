@@ -161,7 +161,8 @@ recount();apply();
 """
 
 
-def build_html(data, findings, n_refs, category, run_id=None, signoff=None, check_outcomes=None):
+def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
+               check_outcomes=None, history_matches=None):
     """Build a report page from drawing data and findings."""
     interactive = run_id is not None
     validation_status = "not_checked"
@@ -298,7 +299,30 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None, chec
         geometry = data.image_geometry
         geometry_summary = ""
         if geometry:
+            view_regions = geometry.get("view_regions", [])
+            view_rows = "".join(
+                "<tr>"
+                f"<td>{int(region.get('candidate_id', 0))}</td>"
+                f"<td>{esc(region.get('label', 'unclassified'))}</td>"
+                f"<td>{esc(', '.join(region.get('primitive_types', [])) or 'n/a')}</td>"
+                f"<td>{int(region.get('primitive_count', 0))}</td>"
+                f"<td>{esc(str([round(float(v), 1) for v in region.get('bbox', [])]))}</td>"
+                "<td>Manual review required</td>"
+                "</tr>"
+                for region in view_regions
+            )
+            view_summary = (
+                "<h3>Drawing view-region candidates</h3>"
+                "<div class='scroll-x'><table><thead><tr>"
+                "<th>ID</th><th>Classification</th><th>Geometry</th>"
+                "<th>Elements</th><th>Pixel bounds</th><th>Review</th>"
+                f"</tr></thead><tbody>{view_rows}</tbody></table></div>"
+                if view_rows else
+                "<h3>Drawing view-region candidates</h3>"
+                "<p>No separate view regions detected.</p>"
+            )
             geometry_summary = (
+                view_summary +
                 "<h3>Image geometry candidates</h3>"
                 f"<p>{len(geometry.get('lines', []))} line segments, "
                 f"{len(geometry.get('circles', []))} circles, "
@@ -389,6 +413,21 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None, chec
     # runs include review action buttons.
     cards = []
     dimension_group_open = False
+    revision_findings = [f for f in findings if f.code.startswith("REV")]
+    revision_section = ""
+    if revision_findings:
+        revision_items = "".join(
+            f"<li><span class='pill gray'>{esc(f.code)}</span> "
+            f"<b>{esc(f.title)}</b>: {esc(f.message)}</li>"
+            for f in revision_findings
+        )
+        revision_section = (
+            "<div class='card'><h2>Revision comparison summary</h2>"
+            f"<p>{len(revision_findings)} comparison item(s); changes are review prompts, "
+            "not automatic approval or rejection.</p>"
+            f"<ul>{revision_items}</ul></div>"
+        )
+
     for i, f in enumerate(findings):
         is_ai_dimension = (
             f.code == "AI001"
@@ -430,10 +469,12 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None, chec
                                           ("not_applicable", "Not applicable"), ("open", "Reopen")))
             seg = f"<div class='seg'>{btns}</div>"
         cards.append(
-            f"<article class='fnd' id='f{i}' data-i='{i}' data-sev='{f.severity}' data-status='{f.status}'>"
+            f"<article class='fnd' id='f{i}' data-i='{i}' data-sev='{f.severity}' data-status='{f.status}' "
+            f"data-fid='{esc(f.finding_id)}'>"
             f"<header><span class='pill {SEV_CLASS[f.severity]}'>{f.severity}</span><span class='pill gray'>{esc(f.code)}</span>"
             f"<h4>{esc(f.title)}</h4><span class='pill gray stp'>{STATUS_LABEL[f.status]}</span></header>"
-            f"<p>{esc(f.message)}</p>{ev}{conf}{guidance}{standard_ref}{reviewer_note}{seg}</article>")
+            f"<p>{esc(f.message)}</p><div class='hint'>Finding ID: <code>{esc(f.finding_id)}</code></div>"
+            f"{ev}{conf}{guidance}{standard_ref}{reviewer_note}{seg}</article>")
     if dimension_group_open:
         cards.append("</section>")
     if not cards:
@@ -489,6 +530,43 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None, chec
             "</div>"
         )
 
+    history_section = ""
+    if history_matches is not None:
+        history_rows = []
+        for match in history_matches:
+            signals = match.get("signals") or {}
+            score = match.get("score")
+            score_text = f"{score:.1f}/100" if isinstance(score, (int, float)) else "n/a"
+            differences = (
+                ("Size", signals.get("size_relative_difference")),
+                ("Circular layout", signals.get("circle_layout_difference")),
+                ("Dimension pattern", signals.get("dimension_pattern_difference")),
+            )
+            signal_text = "; ".join(
+                f"{label}: {value:.5f}" if value is not None
+                else f"{label}: not compared"
+                for label, value in differences
+            )
+            history_rows.append(
+                "<tr>"
+                f"<td>{esc(match.get('id'))}</td>"
+                f"<td>{esc(score_text)}</td>"
+                f"<td>{esc(signal_text)}</td>"
+                "</tr>"
+            )
+        history_body = "".join(history_rows) or (
+            "<tr><td colspan='3'>No approved references met the similarity filters.</td></tr>"
+        )
+        history_section = (
+            "<div class='card'><h2>Historical similarity</h2>"
+            "<p>References are retrieval aids, not proof of correctness or approval. "
+            "The heuristic score ranks candidates; it is not a probability or confidence value. "
+            "Smaller difference signals rank closer.</p>"
+            "<div class='scroll-x'><table><thead><tr><th>Approved reference</th>"
+            f"<th>Heuristic score</th><th>Ranking-signal differences</th></tr></thead>"
+            f"<tbody>{history_body}</tbody></table></div></div>"
+        )
+
     # sign-off
     if signoff:
         sign = f"<div class='banner ok'>Signed off by {esc(signoff)}. Final engineering approval recorded.</div>"
@@ -524,6 +602,8 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None, chec
   <div class='progress'><i id='pr' style='width:{pct:.0f}%'></i></div></div>
 </div>
 {outcome_section}
+{history_section}
+{revision_section}
 <div class='layout'>
  <section class='card sticky'>
   <div class='pv-bar'><h2>Drawing preview</h2>
@@ -556,7 +636,12 @@ def build_preview(data, findings):
     return {"type": "none", "content": ""}
 
 
-def write_report(path, dxf_path, data, findings, n_refs, category, check_outcomes=None):
+def write_report(path, dxf_path, data, findings, n_refs, category,
+                 check_outcomes=None, history_matches=None):
     """Write the generated HTML report to ``path`` using normalized results."""
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(build_html(data, findings, n_refs, category, check_outcomes=check_outcomes))
+        fh.write(build_html(
+            data, findings, n_refs, category,
+            check_outcomes=check_outcomes,
+            history_matches=history_matches,
+        ))

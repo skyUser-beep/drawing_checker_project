@@ -120,6 +120,10 @@ def extract_image(path, image_kind="drawing", confirmed_by=None) -> DrawingData:
 
     try:
         data.image_geometry = analyze_image(img)
+        from .ai.view_detector import detect_view_regions
+        data.image_geometry["view_regions"] = detect_view_regions(
+            data.image_geometry, img.size
+        )
     except GeometryUnavailable as exc:
         data.notes.append(f"Image input: geometry analysis unavailable: {exc}")
 
@@ -177,36 +181,103 @@ def extract_image(path, image_kind="drawing", confirmed_by=None) -> DrawingData:
 
 
 def extract_pdf(path, ocr=True) -> DrawingData:
-    """Extract text and a preview from a PDF, optionally OCRing scanned pages."""
+    """Extract PDF text, OCR scanned pages, and detect raster geometry per page."""
     try:
-        import pymupdf  # Reads PDF text layers and renders page previews locally.
+        import pymupdf
     except ImportError as e:
         raise RuntimeError("PDF support needs PyMuPDF: pip install pymupdf") from e
-    from PIL import Image  # Converts rendered scanned pages into OCR input.
+
+    from PIL import Image
+
     data = DrawingData(path=path, source="pdf")
     doc = pymupdf.open(path)
     used_ocr = False
+    geometry_keys = (
+        "lines", "circles", "arcs", "polygons", "rectangles",
+        "slots", "symmetry_candidates",
+    )
+    combined_geometry = {key: [] for key in geometry_keys}
+    combined_geometry["view_regions"] = []
+    page_geometry = []
+
     for pno, page in enumerate(doc):
         got = False
-        for b in page.get_text("blocks"):           # (x0, y0, x1, y1, text, ...)
-            txt = (b[4] or "").strip()
+        for block in page.get_text("blocks"):
+            txt = (block[4] or "").strip()
             if txt:
                 got = True
-                data.texts.append(TextInfo(txt, (b[0], page.rect.height - b[1])))
+                data.texts.append(
+                    TextInfo(txt, (block[0], page.rect.height - block[1]))
+                )
+
+        # Render each page for geometry analysis, including pages with text layers.
+        try:
+            geometry_pix = page.get_pixmap(dpi=180)
+            page_image = Image.open(
+                io.BytesIO(geometry_pix.tobytes("png"))
+            ).convert("RGB")
+
+            page_result = analyze_image(page_image)
+            from .ai.view_detector import detect_view_regions
+
+            regions = detect_view_regions(page_result, page_image.size)
+            for region in regions:
+                region["page_number"] = pno + 1
+                combined_geometry["view_regions"].append(region)
+
+            for key in geometry_keys:
+                combined_geometry[key].extend(page_result.get(key, []))
+
+            page_geometry.append({
+                "page_number": pno + 1,
+                "image_size": list(page_image.size),
+                "view_regions": regions,
+            })
+            page_image.close()
+        except GeometryUnavailable as exc:
+            data.notes.append(
+                f"PDF page {pno + 1}: geometry analysis unavailable: {exc}"
+            )
+
         if not got and ocr:
             try:
                 pix = page.get_pixmap(dpi=250)
-                data.texts.extend(_ocr_image(Image.open(io.BytesIO(pix.tobytes("png")))))
+                data.texts.extend(
+                    _ocr_image(Image.open(io.BytesIO(pix.tobytes("png"))))
+                )
                 used_ocr = True
             except OCRUnavailable:
-                data.notes.append("Scanned PDF page without a text layer; " + OCR_HELP)
+                data.notes.append(
+                    f"Scanned PDF page {pno + 1} without a text layer; " + OCR_HELP
+                )
+
         if pno == 0:
-            data.preview_png_b64 = base64.b64encode(page.get_pixmap(dpi=110).tobytes("png")).decode()
+            data.preview_png_b64 = base64.b64encode(
+                page.get_pixmap(dpi=110).tobytes("png")
+            ).decode()
+
+    doc.close()
+
+    if page_geometry:
+        combined_geometry["pages"] = page_geometry
+        data.image_geometry = combined_geometry
+
     if used_ocr:
-        data.notes.append("OCR used for scanned PDF pages: values may contain mistakes; verify manually.")
+        data.notes.append(
+            "OCR used for scanned PDF pages: values may contain mistakes; verify manually."
+        )
+
+    if data.image_geometry:
+        data.notes.append(
+            "PDF geometry and view regions are heuristic, pixel-based candidates. "
+            "They are not calibrated engineering measurements."
+        )
+
     data.title_block = parse_title_block(data.texts)
     data.dimension_predictions = parse_dimensions(
         data.texts, infer_drawing_unit(data.texts, data.title_block)
     )
-    data.notes.append("PDF input: geometric checks (hole/dimension geometry) are skipped. Use DXF for full checks.")
+    data.notes.append(
+        "PDF input: geometric hole/dimension checks are skipped. Use DXF for full checks."
+    )
     return data

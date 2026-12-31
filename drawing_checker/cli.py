@@ -18,7 +18,11 @@ def _check_one(path, category, cfg, db, out_html, out_json=None, image_kind="dra
             path, category, cfg, db, image_kind=image_kind, previous=previous
         )
     check_outcomes = outcome_collector.build(data, findings, cfg, category)
-    write_report(out_html, path, data, findings, n, category, check_outcomes=check_outcomes)
+    write_report(
+        out_html, path, data, findings, n, category,
+        check_outcomes=check_outcomes,
+        history_matches=data.history_matches,
+    )
     if out_json:
         to_json(out_json, data, findings, category)
     if out_pdf:
@@ -27,7 +31,8 @@ def _check_one(path, category, cfg, db, out_html, out_json=None, image_kind="dra
         build_pdf(out_pdf, title=os.path.basename(path), category=category,
                   findings=[f.to_dict() for f in findings], preview=build_preview(data, findings),
                   title_block=data.title_block, units=data.units, source_type=data.source,
-                  check_outcomes=check_outcomes)
+                  check_outcomes=check_outcomes,
+                  history_matches=data.history_matches)
     return data, findings, n
 
 
