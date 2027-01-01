@@ -64,63 +64,9 @@ These are pattern- and extraction-based checks. A text match does not establish 
 
 ### Dimension completeness checks
 
-The DXF-only dimension checks use D001–D006. D001 looks for overall X/Y size coverage; D002 suggests review only for outline arcs joined to straight outline geometry; D003 reviews substantial angled outline edges not otherwise located or annotated; D004 checks displayed linear chains against an overall value and accounts for explicit tolerances; D005 compares quantity callouts with same-diameter circles; and D006 suggests review when a hole centre has no horizontal/vertical dimension endpoint matching its corresponding coordinate. Shared datum/projected-coordinate dimensions are considered as evidence, but the result remains a review suggestion because coordinate alignment alone cannot prove design intent. Circular features are not proven to be holes from geometry alone, so uncertain cases remain suggestions or warnings for engineer review. G001 remains the only per-circle missing-diameter finding.
+The application performs DXF-only dimension checks (D001–D006) to identify potentially missing overall dimensions, unannotated geometry, inconsistent dimension chains, quantity mismatches, and hole-centre dimension issues. G001 checks for circles without linked diameter or radius dimensions.
 
-Optional `phase1_checks` booleans in `config/standards.yaml` control these checks without changing old configuration files. Omitted values default to enabled. Use `match_tolerance` and `angle_tolerance_degrees` for the existing drawing-unit and angular matching thresholds.
-
-DXF datum-reference extraction also records an explicit `LEADER` association to a `TOLERANCE` entity when present. Its arrow point is matched only against supported extracted geometry; the report exposes the leader, target handle, relationship evidence, and ambiguous/unresolved status. These are review candidates, not confirmed datum-to-feature constraints. OCR/text-only datum references remain unlinked, and every candidate requires engineer verification.
-
-### CAD geometry checks
-
-The geometry rules below run for DXF data, including DWG converted to DXF. They are based on extracted entities and tolerances in the YAML configuration; a detected condition may be intentional. The codes marked with * have the caveats described below the table.
-
-| Code | Severity | Check |
-|---|---|---|
-| G001 | ERROR | A detected circle has no linked diameter/radius dimension or matching diameter callout. |
-| G002 | ERROR | Numeric dimension text override does not match the extracted geometric measurement. |
-| G003 | WARNING | Duplicate dimension of the same type is attached to the same feature points. |
-| G004 | WARNING | A detected circle is closer to the drawing bounding-box edge than the category's configured diameter factor. |
-| G005 | SUGGESTION | Two circles on one line have unequal left and right margins; review symmetry if it is a design requirement. |
-| G006 | WARNING | Configured outline geometry has unconnected endpoints. |
-| G007 | WARNING | Duplicate line segments on the same layer. |
-| G008 | WARNING | Partially overlapping, collinear line segments on the same layer. |
-| G009 | WARNING | A line is zero-length or at/below the configured short-line threshold. |
-| G010 | SUGGESTION | A line on a configured outline layer appears isolated from other outline geometry. |
-| G011 | WARNING | Duplicate straight polyline geometry on the same layer. |
-| G012 | WARNING | Duplicate arc geometry on the same layer. |
-| G013 | WARNING | Duplicate circles on the same layer. |
-| G014 | SUGGESTION | Circumferences of distinct circles on the same layer intersect. |
-| G015 | WARNING | Duplicate POINT entities on the same layer. |
-| G016 | WARNING | Duplicate text content at nearly the same position on the same layer. |
-| G017 | SUGGESTION | Overlapping OCR text boxes. |
-| G018 | SUGGESTION | A model-space text insertion point falls outside the configured outline bounding box. |
-| G019 | WARNING | Linear dimensions on the same feature points report conflicting measurements. |
-| G020 | WARNING | Rendered dimension annotation boxes overlap. |
-| G021 | SUGGESTION | A rendered dimension annotation extends outside the configured outline bounding box. |
-| G022 | SUGGESTION | A model-space dimension has no readable rendered annotation text. |
-| G023 | SUGGESTION | A supported model-space dimension has no finite geometric measurement. |
-| G024 | WARNING | A linear dimension measurement differs from the projected distance between its feature points. |
-| G025 | WARNING | A DXF DIMENSION entity was skipped during extraction because its data was invalid or unsupported. |
-| G026 | WARNING | A straight polyline self-intersects. |
-| G027 | WARNING | A straight polyline contains a zero-length or very short segment. |
-| G028 | WARNING | A polyline has identical consecutive vertices. |
-| G029 | WARNING | A closed polyline has fewer than three distinct vertices. |
-| G030 | WARNING | A polyline has repeated non-consecutive vertices. |
-| G031 | WARNING | A closed straight polyline has zero or near-zero enclosed area. |
-| G032 | WARNING | A polyline has non-finite vertex coordinates or bulge values. |
-| G033 | SUGGESTION | Non-consecutive vertices of a straight polyline are closer than the configured match tolerance. |
-| G034 | SUGGESTION | Consecutive straight polyline segments turn by no more than one degree. |
-| G035 | SUGGESTION | Straight polyline segment lengths have an extreme ratio (at least 100:1). |
-| G036 | SUGGESTION | A closed straight polyline has an unusually small area-to-bounding-box-area ratio (at most 0.001). |
-| G037 | SUGGESTION | An open straight polyline path is at least ten times its bounding-box diagonal. |
-| G038 | SUGGESTION | An open polyline's endpoints are within the configured match tolerance. |
-| G039 | SUGGESTION | A polyline exceeds the configured maximum vertex count (default 100). |
-| G040 | SUGGESTION | A straight polyline segment is at least 20 times the median segment length. |
-| G041 | SUGGESTION | A closed polyline has an unusually high compactness ratio. |
-
-* **G017 is not currently emitted by the normal application pipeline.** Its helper only handles raster input, but the engine calls the geometry checker only for DXF input.
-
-Several polyline-shape checks explicitly skip curved polylines because the calculation uses straight vertex segments. G004, G006, G010, G018, and G021 depend on outline/bounding-box data or configured outline layers. These findings do not establish design intent or manufacturing suitability.
+All findings are suggestions for engineer review and do not establish design intent.
 
 ### Finding severity and other finding codes
 
@@ -151,14 +97,11 @@ Datum labels and feature-control-frame references are exported as explicit text 
 
 ## OCR and optional local models
 
-Tesseract OCR is run locally. The default OCR strategy combines multiple preprocessing/segmentation passes; `fast` selects a single pass. OCR output includes confidence and location data, and dimension parsing returns candidates for review.
+The application uses local Tesseract OCR to extract drawing text, dimensions, confidence scores, and text locations.
 
-Image screening has two possible evidence sources:
+Image screening uses OCR and pixel-based geometry analysis to identify potential engineering drawings. Optional locally trained AI models can classify images and detect symbols.
 
-1. **Heuristic screening:** OCR vocabulary/dimension evidence combined with pixel geometry evidence. This runs when no trained image classifier is available. It is not machine learning.
-2. **Optional trained image classifier:** A locally trained PyTorch CNN can classify an image as engineering, non-engineering, or uncertain. Its default thresholds are at least 0.90 for engineering and at most 0.10 for non-engineering; the range between them is uncertain. Thresholds are screening choices, not accuracy guarantees.
-
-The repository does not include a trained image-classifier checkpoint or symbol-detector checkpoint. The optional symbol detector is trained locally from annotated data; if configured, its detections are suggestions. Neither model's predictions should be treated as verified drawing facts.
+All OCR results, detected dimensions, and AI predictions are suggestions and must be verified by an engineer.
 
 ### OCR settings (PowerShell)
 
@@ -171,47 +114,6 @@ $env:DC_OCR_REGIONS = "auto"  # on, off, or auto
 ```
 
 In `auto` mode, the extra text-region OCR pass is used for images whose smaller side is no more than 500 pixels.
-
-### Optional image-classifier training
-
-The dataset tooling supports initialization, validation, summary, and grouped train/validation/test splits. Each class needs at least three independent source groups to populate all three splits. The supplied seed script copies the small benchmark's engineering images into a dataset; it deliberately does not create non-engineering examples. Add representative images from both classes and group related images from the same original drawing together before training.
-
-```powershell
-python scripts\seed_classifier_dataset.py --dataset C:\drawing_dataset
-python -m drawing_checker.ai.image_classification_dataset validate C:\drawing_dataset
-python -m drawing_checker.ai.image_classification_dataset split C:\drawing_dataset --output C:\drawing_dataset\splits
-python -m drawing_checker.ai.train_image_classifier --dataset C:\drawing_dataset --splits C:\drawing_dataset\splits\splits.json --epochs 20 --batch-size 8
-```
-
-By default, the classifier writes versioned checkpoints and a `latest.json` pointer under `data/image_classifier`. To select a checkpoint explicitly:
-
-```powershell
-$env:DC_IMAGE_CLASSIFIER = "C:\path\to\checkpoint.pt"
-```
-
-### Optional symbol-detector training
-
-The local detector uses torchvision Faster R-CNN with a MobileNetV3 backbone. It requires user-supplied image annotations in YOLO normalized-box format and class names in `classes.txt`.
-
-```powershell
-python -m drawing_checker.ai.dataset C:\symbol_dataset --init
-# Add images under images\ and matching label files under labels\.
-python -m drawing_checker.ai.dataset C:\symbol_dataset --output C:\symbol_dataset\splits
-python -m drawing_checker.ai.train --dataset C:\symbol_dataset --splits C:\symbol_dataset\splits\splits.json --epochs 10 --batch-size 1
-python -m drawing_checker.ai.evaluate --dataset C:\symbol_dataset --splits C:\symbol_dataset\splits\splits.json --checkpoint C:\path\to\drawing_symbols_vYYYYMMDD_HHMMSS.pt --split test
-$env:DC_SYMBOL_MODEL = "C:\path\to\checkpoint.pt"
-```
-
-Use independent held-out data to evaluate any locally trained model. A checkpoint trained on the small sample set is not included.
-
-### OCR benchmark
-
-The benchmark compares OCR text recall, title-block extraction, dimension candidates, image validation, and configured rule expectations against the labelled images in `benchmarks/reference_drawings`. The current reference set contains four images; results are a small regression check, not a general accuracy claim.
-
-```powershell
-python -m drawing_checker.ai.benchmark benchmarks/reference_drawings
-python -m drawing_checker.ai.benchmark benchmarks/reference_drawings --json results.json --min-text-recall 0.6
-```
 
 ## Approved drawing history
 
@@ -391,10 +293,6 @@ $env:ODA_CONVERTER = "C:\Program Files\ODA\ODAFileConverter\ODAFileConverter.exe
 $env:DC_CONFIG = "C:\drawing_checker_project\config\standards.yaml"
 ```
 
-## Dependencies
-
-Python dependencies are declared in `requirements.txt`: PySide6; FastAPI, Uvicorn, python-multipart, httpx, and Jinja2; PyMuPDF, pytesseract, Pillow, and OpenCV; ezdxf and PyYAML; PyTorch and torchvision; and pytest. Tesseract itself is a separate system executable. The React frontend dependencies are declared separately in `frontend/package.json` and installed with npm.
-
 ## Project structure
 
 ```text
@@ -446,4 +344,3 @@ drawing_checker_project/
 - The repository includes pytest tests under `tests/`; run them with `pytest -q`.
 - The Dockerfile references `requirements-full.txt`, which is absent from the project tree; the container build is therefore not verified.
 
-Possible future work (not currently implemented) includes expanding and independently validating the labelled benchmark, wiring image-text overlap detection into the image workflow, adding PDF geometry extraction, and aligning the Docker build with the available dependency files.
