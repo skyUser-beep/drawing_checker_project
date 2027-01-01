@@ -239,6 +239,65 @@ def _extension_pair_links(dimension_index, dimension, line_index, line, lines, g
     }]
 
 
+def _nearby_feature_review_candidate(dimension_index, dimension, geometry, box, threshold):
+    """Return a weak, explicitly unverified nearby-feature candidate."""
+    point = dimension.location
+    compatible = (
+        ("circles", "arcs")
+        if dimension.dtype in ("diameter", "radius")
+        else ("polygons", "rectangles", "slots")
+    )
+    candidates = []
+
+    for feature_type in compatible:
+        for index, feature in enumerate(geometry.get(feature_type, [])):
+            if feature_type == "circles":
+                center = feature.get("center")
+                radius = feature.get("radius_px")
+                if center is None or radius is None:
+                    continue
+                distance = abs(
+                    math.hypot(point[0] - center[0], point[1] - center[1])
+                    - radius
+                )
+            else:
+                if len(feature) < 2:
+                    continue
+                pairs = (
+                    zip(feature, feature[1:] + feature[:1])
+                    if feature_type != "arcs"
+                    else zip(feature, feature[1:])
+                )
+                distance = min(
+                    _point_segment_distance(point, start, end)
+                    for start, end in pairs
+                )
+
+            if distance <= threshold * 2.5:
+                candidates.append((distance, feature_type, index))
+
+    if not candidates:
+        return None
+
+    distance, feature_type, feature_index = min(candidates)
+    max_distance = max(1.0, threshold * 2.5)
+    confidence = min(
+        MIN_ASSOCIATION_CONFIDENCE - 0.01,
+        0.24 * max(0.0, 1.0 - distance / max_distance),
+    )
+
+    return {
+        "dimension_index": dimension_index,
+        "distance_px": distance,
+        "confidence": confidence,
+        "method": "nearby_feature_review_candidate",
+        "feature_type": feature_type[:-1],
+        "feature_index": feature_index,
+        "review_required": True,
+        "verified": False,
+    }
+
+
 def associate_dimensions(dimensions, lines, image_geometry=None):
     """Associate text only when linework also supports a feature relationship.
 
@@ -302,12 +361,22 @@ def associate_dimensions(dimensions, lines, image_geometry=None):
             best["spatial_score"] = spatial_score
             associations.append(best)
         else:
-            associations.append({
-                "dimension_index": dimension_index,
-                "line_index": nearest_index,
-                "distance_px": nearest_distance,
-                "confidence": 0.0,
-                "spatial_score": spatial_score,
-                "method": "unverified_spatial_candidate",
-            })
+            candidate = _nearby_feature_review_candidate(
+                dimension_index, dimension, geometry, box, threshold
+            )
+            if candidate is not None:
+                candidate["line_index"] = nearest_index
+                candidate["spatial_score"] = spatial_score
+                associations.append(candidate)
+            else:
+                associations.append({
+                    "dimension_index": dimension_index,
+                    "line_index": nearest_index,
+                    "distance_px": nearest_distance,
+                    "confidence": 0.0,
+                    "spatial_score": spatial_score,
+                    "method": "unverified_spatial_candidate",
+                    "review_required": True,
+                    "verified": False,
+                })
     return associations

@@ -693,6 +693,7 @@ def compare_revisions(old, new, cfg=None):
             f"A line on layer '{after['layer']}' changed position.",
             evidence=f"{before['start']} -> {before['end']} changed to "
                     f"{after['start']} -> {after['end']}",
+            location=tuple(after["start"]),
         ))
 
     for before, after in changed_lengths:
@@ -703,6 +704,7 @@ def compare_revisions(old, new, cfg=None):
             f"A line on layer '{after['layer']}' changed length from "
             f"{_line_length(before):g} to {_line_length(after):g}.",
             evidence=f"{_line_length(before):g} -> {_line_length(after):g}",
+            location=tuple(after["start"]),
         ))
 
     for line in removed_lines:
@@ -721,6 +723,7 @@ def compare_revisions(old, new, cfg=None):
             "Line added",
             f"A new line on layer '{line['layer']}' appears from "
             f"{line['start']} to {line['end']}.",
+            location=tuple(line["start"]),
         ))
 
     # Polyline comparison
@@ -753,6 +756,7 @@ def compare_revisions(old, new, cfg=None):
                 f"A polyline changed from "
                 f"{'closed' if before['closed'] else 'open'} to "
                 f"{'closed' if after['closed'] else 'open'}.",
+                location=tuple(after["vertices"][0]) if after["vertices"] else None,
             ))
 
         if before["layer"] != after["layer"]:
@@ -762,6 +766,7 @@ def compare_revisions(old, new, cfg=None):
                 "Polyline layer changed",
                 f"A polyline moved from layer '{before['layer']}' "
                 f"to '{after['layer']}'.",
+                location=tuple(after["vertices"][0]) if after["vertices"] else None,
             ))
 
         vertex_delta = max(
@@ -780,6 +785,7 @@ def compare_revisions(old, new, cfg=None):
                 f"A polyline vertex position changed. "
                 f"Maximum corresponding vertex deviation: "
                 f"{vertex_delta:g}.",
+                location=tuple(after["vertices"][0]) if after["vertices"] else None,
             ))
 
         bulge_delta = max(
@@ -797,6 +803,7 @@ def compare_revisions(old, new, cfg=None):
                 "Polyline curve changed",
                 f"A polyline's bulge geometry changed. "
                 f"Maximum bulge difference: {bulge_delta:g}.",
+                location=tuple(after["vertices"][0]) if after["vertices"] else None,
             ))
 
     for polyline in removed_polylines:
@@ -815,6 +822,7 @@ def compare_revisions(old, new, cfg=None):
             "Polyline added",
             f"A polyline with {len(polyline['vertices'])} vertices "
             f"was added on layer '{polyline['layer']}'.",
+            location=tuple(polyline["vertices"][0]) if polyline["vertices"] else None,
         ))
 
     # Hole comparison
@@ -933,6 +941,7 @@ def compare_revisions(old, new, cfg=None):
                 "REV009",
                 "Arc center moved",
                 f"Arc center changed by {center_delta:g} drawing units.",
+                location=tuple(after["center"]),
             ))
 
         if radius_delta > arc_tolerance:
@@ -942,6 +951,7 @@ def compare_revisions(old, new, cfg=None):
                 "Arc radius changed",
                 f"Arc radius changed from {before['radius']:g} "
                 f"to {after['radius']:g}.",
+                location=tuple(after["center"]),
             ))
 
         start_delta = _angle_distance(
@@ -959,6 +969,7 @@ def compare_revisions(old, new, cfg=None):
                 f"Arc angular boundaries changed. "
                 f"Start difference: {start_delta:g} degrees; "
                 f"end difference: {end_delta:g} degrees.",
+                location=tuple(after["center"]),
             ))
 
         if before["layer"] != after["layer"]:
@@ -968,6 +979,7 @@ def compare_revisions(old, new, cfg=None):
                 "Arc layer changed",
                 f"Arc moved from layer '{before['layer']}' "
                 f"to '{after['layer']}'.",
+                location=tuple(after["center"]),
             ))
 
     for arc in removed_arcs:
@@ -986,6 +998,7 @@ def compare_revisions(old, new, cfg=None):
             "Arc added",
             f"An arc with radius {arc['radius']:g} "
             f"on layer '{arc['layer']}' was added.",
+            location=tuple(arc["center"]),
         ))
 
     # REV010: Spline comparison

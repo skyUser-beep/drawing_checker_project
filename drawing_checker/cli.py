@@ -166,8 +166,18 @@ def main(argv=None):
             cfg = load_config(args.config)
             features = revision_features(extract(args.file, cfg["outline_layers"]))
             revision = features["title_block"].get("revision") or "unlabelled"
-            HistoryDB(args.db).save_revision(args.id, revision, features)
-            print(f"Saved revision '{revision}' of {args.id} in {args.db}")
+            history = HistoryDB(args.db)
+            try:
+                saved = history.save_revision(args.id, revision, features)
+            finally:
+                history.close()
+            if saved:
+                print(f"Saved revision '{revision}' of {args.id} in {args.db}")
+            else:
+                print(
+                    f"Revision '{revision}' of {args.id} already exists unchanged "
+                    f"in {args.db}"
+                )
 
         elif args.cmd == "evaluate":
             from .evaluation import evaluate_suite
@@ -208,9 +218,24 @@ def main(argv=None):
             if not files:
                 raise SystemExit(f"No .dxf/.dwg/.pdf files found in {args.folder}")
             rows = []
+            used_report_bases = set()
             for f in files:
                 relative = Path(f).relative_to(root)
                 report_base = Path(args.out_dir) / relative.with_suffix("")
+                base_key = str(report_base).casefold()
+                if base_key in used_report_bases:
+                    collision_base = report_base
+                    extension = relative.suffix.lstrip(".").lower() or "drawing"
+                    report_base = collision_base.with_name(
+                        f"{collision_base.name}.{extension}"
+                    )
+                    collision_index = 2
+                    while str(report_base).casefold() in used_report_bases:
+                        report_base = collision_base.with_name(
+                            f"{collision_base.name}.{extension}.{collision_index}"
+                        )
+                        collision_index += 1
+                used_report_bases.add(str(report_base).casefold())
                 os.makedirs(report_base.parent, exist_ok=True)
                 try:
                     _, fs, _ = _check_one(str(f), args.category, cfg, args.db,

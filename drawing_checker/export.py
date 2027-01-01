@@ -8,6 +8,9 @@ def to_json(path, data, findings, category):
         json.dump({"file": data.path, "category": category, "units": data.units,
                    "title_block": data.title_block,
                    "dimensions": [d.to_dict() for d in data.dimension_predictions],
+                   "datum_references": [
+                       reference.to_dict() for reference in data.datum_references
+                   ],
                    "dimension_associations": data.dimension_associations,
                    "image_geometry": data.image_geometry,
                    "symbol_predictions": data.symbol_predictions,

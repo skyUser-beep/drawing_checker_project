@@ -10,7 +10,7 @@ from .dimension_checks import run_dimension_checks
 from .tolerance_checks import run_tolerance_checks
 from .note_checks import run_note_checks
 from .revision import compare_revisions, resolve_previous, revision_features
-from .geometry import run_geometry
+from .geometry import attach_geometry_highlights, run_geometry, run_image_text_checks
 from .check_outcomes import record_check_group, record_check_outcome
 from .history import HistoryDB, compare_history
 from .models import Finding
@@ -130,6 +130,11 @@ def verify(
     # relevant CAD or raster evidence for this input source.
     findings = run_rules(data, cfg, category)
     record_check_group("rules", findings)
+
+    if data.source == "image":
+        image_text_findings = run_image_text_checks(data, cfg)
+        findings += image_text_findings
+        record_check_group("geometry", image_text_findings)
     if data.source == "dxf":
         geometry_findings = run_geometry(data, cfg, category)
         findings += geometry_findings
@@ -183,14 +188,24 @@ def verify(
             findings.append(Finding("WARNING" if n.startswith("Scanned") else "SUGGESTION",
                                     "X001", "Input limitation", n))
     
-    associations_by_dimension = {
-        association["dimension_index"]: association
-        for association in data.dimension_associations
-    }
+    associations_by_dimension = {}
+    for association in data.dimension_associations:
+        associations_by_dimension.setdefault(
+            association["dimension_index"], []
+        ).append(association)
     associated_dimensions = {
         dimension_index
-        for dimension_index, association in associations_by_dimension.items()
-        if association.get("confidence", 0.0) >= MIN_ASSOCIATION_CONFIDENCE
+        for dimension_index, items in associations_by_dimension.items()
+        if any(
+            item.get("method") in (
+                "direct_leader_feature",
+                "dimension_extension_pair",
+            )
+            and item.get("confidence", 0.0) >= MIN_ASSOCIATION_CONFIDENCE
+            and not item.get("review_required", False)
+            and item.get("verified") is not False
+            for item in items
+        )
     }
 
     for index, dimension in enumerate(data.dimension_predictions, 1):
@@ -206,6 +221,11 @@ def verify(
         if dimension.needs_review:
             confidence_evidence += "; parser marked the reading for manual review"
         nominal_text = dimension.value_text or f"{dimension.value:g}"
+        quantity_text = (
+            f"; explicit quantity={dimension.quantity}"
+            if dimension.quantity is not None
+            else ""
+        )
         tolerance_text = ""
         if dimension.tolerance_upper is not None or dimension.tolerance_lower is not None:
             deviations = [
@@ -219,12 +239,14 @@ def verify(
             "AI001",
             "Dimension needs manual review" if low_confidence else "AI dimension candidate",
             f"OCR read '{dimension.raw_text}' as {nominal_text} "
-            f"{dimension.unit or 'units'} ({dimension.dtype}){tolerance_text}; "
+            f"{dimension.unit or 'units'} ({dimension.dtype}){tolerance_text}"
+            f"{quantity_text}; "
             f"verify the text and its drawing context.",
             location=dimension.location,
             evidence=confidence_evidence,
             confidence=dimension.confidence,
             issue_id=f"AI001-{index:04d}",
+            page_number=dimension.page_number,
             suggested_verification=(
                 "Zoom in on the highlighted text and compare it with the original drawing."
             ),
@@ -233,25 +255,65 @@ def verify(
             data.source == "image"
             and index - 1 not in associated_dimensions
         ):
-            association = associations_by_dimension.get(index - 1)
-            association_evidence = None
-            if association is not None:
+            dimension_associations = associations_by_dimension.get(index - 1, [])
+            review_candidate = next(
+                (
+                    item for item in dimension_associations
+                    if item.get("method") == "nearby_feature_review_candidate"
+                ),
+                None,
+            )
+            association = max(
+                dimension_associations,
+                key=lambda item: item.get("confidence", 0.0),
+                default=None,
+            )
+
+            if review_candidate:
                 association_evidence = (
-                    f"nearest_line={association['line_index']}; "
-                    f"distance_px={association['distance_px']:.2f}; "
-                    f"spatial_score={association.get('spatial_score', association.get('confidence', 0.0)):.3f}"
+                    f"dimension_type={dimension.dtype}; "
+                    f"candidate_feature={review_candidate.get('feature_type', 'unknown')}; "
+                    f"candidate_distance_px={review_candidate.get('distance_px', 0.0):.2f}; "
+                    f"candidate_heuristic_score={review_candidate.get('confidence', 0.0):.3f}; "
+                    "association_verified=False"
+                )
+                review_reason = (
+                    "A nearby geometry candidate was found, but no sufficiently "
+                    "strong dimension-to-feature relationship was established."
+                )
+            elif association:
+                association_evidence = (
+                    f"dimension_type={dimension.dtype}; "
+                    f"method={association.get('method', 'unknown')}; "
+                    f"distance_px={association.get('distance_px', 0.0):.2f}; "
+                    f"heuristic_score={association.get('confidence', 0.0):.3f}; "
+                    "association_verified=False"
+                )
+                review_reason = (
+                    "A spatial association hint exists, but its confidence is below "
+                    "the configured acceptance threshold."
+                )
+            else:
+                association_evidence = (
+                    f"dimension_type={dimension.dtype}; "
+                    "no_candidate_found; association_verified=False"
+                )
+                review_reason = (
+                    "No compatible nearby feature candidate was established."
                 )
             findings.append(Finding(
                 "SUGGESTION",
                 "AI003",
                 "Dimension association unclear",
-                f"No sufficiently confident dimension-line association was found for "
-                f"'{dimension.raw_text}'. A nearby line candidate may be unrelated.",
+                f"No sufficiently confident association was established for "
+                f"'{dimension.raw_text}'. {review_reason}",
                 location=dimension.location,
                 evidence=association_evidence,
                 issue_id=f"AI003-{index:04d}",
                 suggested_verification=(
-                    "Confirm which feature this text dimensions; proximity matching is only a hint."
+                    "Identify the intended feature using dimension lines, extension lines, "
+                    "arrows and feature geometry. Confirm manually; pixel proximity alone "
+                    "is not proof."
                 ),
             ))
 
@@ -321,5 +383,6 @@ def verify(
     from .ai.recommendation_engine import generate_recommendations
     findings.extend(generate_recommendations(findings))
 
+    attach_geometry_highlights(data, findings, cfg)
     findings.sort(key=lambda f: ORDER[f.severity])
     return data, findings, n_refs

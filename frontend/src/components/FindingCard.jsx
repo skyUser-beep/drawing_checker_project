@@ -70,15 +70,37 @@ export default function FindingCard({
           {finding.severity}
         </Pill>
         <Pill tone="gray">{finding.code}</Pill>
+        {finding.page_number && (
+          <Pill tone="gray">PDF page {finding.page_number}</Pill>
+        )}
         <h4>{finding.title}</h4>
         <Pill tone="gray">{STATUS_LABEL[finding.status]}</Pill>
       </header>
 
       <p>{displayOcrText(finding.message)}</p>
 
+      <div className="note-text">
+        {finding.severity === "ERROR"
+          ? "Checker error: verify this result against configured requirements and the source drawing."
+          : finding.severity === "WARNING"
+            ? "Review warning: confirm the condition against the source drawing and applicable project requirements."
+            : "Review suggestion: a heuristic or optional check, not an engineering requirement."}
+      </div>
+
       {finding.evidence && (
         <div className="ev">{displayOcrText(finding.evidence)}</div>
       )}
+      {!finding.evidence && (
+        <div className="ev">No additional extracted evidence was recorded; inspect the source drawing.</div>
+      )}
+
+      <div className="note-text" aria-label="Drawing highlight status">
+        {finding.highlight_geometry?.length
+          ? "Source geometry or region highlighted; verify the affected feature."
+          : finding.location
+            ? "Source location available; exact affected geometry could not be resolved."
+            : "Exact highlighting unavailable: no source location was established."}
+      </div>
 
       {finding.suggested_verification && (
         <div className="note-text">

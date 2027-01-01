@@ -68,6 +68,12 @@ phase1_checks:
 
 # ISO 2768-1 permissible deviations (+/-, mm) for linear dimensions, used by T004 for metric drawings.
 # These values were entered from the standard's table; VERIFY them against your copy before relying on T004.
+general_tolerance_standards:
+  - name: ISO 2768-1
+    pattern: 'ISO\s*2768(?:\s*-\s*1)?\s*[-\s]\s*([fmcv])(?:[HKL])?\b'
+    units: mm
+    class_group: 1
+    table_key: iso2768_linear
 iso2768_linear:
   ranges: [[0.5, 3], [3, 6], [6, 30], [30, 120], [120, 400], [400, 1000], [1000, 2000], [2000, 4000]]
   f: [0.05, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, null]

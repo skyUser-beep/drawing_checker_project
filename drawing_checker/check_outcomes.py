@@ -12,12 +12,10 @@ from .dimension_checks import _QUANTITY
 from .models import TextInfo
 from .tolerance_checks import (
     _DANGLING_PM,
-    _GENERAL_SCALAR,
-    _ISO_CLASS,
-    _TIERS,
+    _general_for_dimension,
+    _general_context,
     _free_texts,
     _individual,
-    _iso_tolerance,
     _texts,
 )
 
@@ -514,33 +512,32 @@ class CheckOutcomeCollector:
             _DANGLING_PM.search(text) and re.search(r"\d", text)
             for text, _ in free_texts
         )
-        blob = "\n".join(text for text, _ in all_texts)
-        classes = {match.group(1).lower() for match in _ISO_CLASS.finditer(blob)}
-        scalars = {float(match.group("tol")) for match in _GENERAL_SCALAR.finditer(blob)}
-        tiers = {len(match.group("x")) for match in _TIERS.finditer(blob)}
-        metric = data.units == "mm"
-        general_present = bool(classes or scalars or tiers)
-        if tiers:
-            comparable_general = any(
-                (len(nominal_text.split(".", 1)[1]) if "." in nominal_text else 0) in tiers
-                for nominal_text, *_ in individual
-            )
-        elif len(scalars) == 1:
-            comparable_general = True
-        elif len(classes) == 1 and metric:
-            tolerance_class = next(iter(classes))
-            comparable_general = any(
-                _iso_tolerance(tolerance_class, nominal, cfg) is not None
-                for _, nominal, *_ in individual
-            )
-        else:
-            comparable_general = False
-        conflicting_general = len(classes) > 1 or bool(classes and scalars and not tiers)
+        context = _general_context(all_texts, cfg)
+        tiers = context["tier_values"]
+        scalars = context["scalars"]
+        standards = context["standards"]
+        general_present = bool(standards or scalars or tiers)
+        comparable_general = any(
+            _general_for_dimension(
+                nominal_text,
+                nominal,
+                data.units,
+                context,
+                cfg,
+            )[0] is not None
+            for nominal_text, nominal, *_ in individual
+        )
+        conflicting_general = bool(context["conflicts"])
         t004_reason = "An individual tolerance and a comparable general tolerance are required."
-        if len(classes) == 1 and not metric and not scalars and not tiers:
+        if (
+            len(standards) == 1
+            and data.units.lower() != standards[0]["units"]
+            and not scalars
+            and not tiers
+        ):
             t004_reason = (
-                "ISO 2768 linear tolerances are compared only for drawings explicitly "
-                f"identified in millimetres; drawing units are '{data.units}'."
+                f"{standards[0]['name']} is configured for {standards[0]['units']} "
+                f"drawings; drawing units are '{data.units}'."
             )
         checks = {
             "T001": (dangling, "No malformed tolerance marker was present in free text."),

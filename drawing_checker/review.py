@@ -281,9 +281,32 @@ class ReviewStore:
     @synchronized
     def apply_remembered(self, drawing, findings):
         """Apply previously stored decisions to matching findings in place."""
+        remembered = {
+            row[0]: (row[1], row[2])
+            for row in self.con.execute(
+                "SELECT fkey,status,note FROM decisions WHERE drawing=?",
+                (drawing,),
+            )
+        }
         for f in findings:
-            r = self.con.execute("SELECT status,note FROM decisions WHERE drawing=? AND fkey=?",
-                                 (drawing, f.key())).fetchone()
-            if r:
-                f.status, f.note = r
+            decision = remembered.get(f.key())
+            if decision is None and f.page_number is not None:
+                matching_pages = [
+                    item for item in findings
+                    if item.page_number is not None
+                    and item.code == f.code
+                    and item.message[:60] == f.message[:60]
+                ]
+                legacy_decisions = [
+                    value
+                    for key, value in remembered.items()
+                    if len(key.split("|", 2)) == 3
+                    and key.split("|", 2)[0] == f.code
+                    and not key.split("|", 2)[1].startswith("page=")
+                    and key.split("|", 2)[2] == f.message[:60]
+                ]
+                if len(matching_pages) == 1 and len(legacy_decisions) == 1:
+                    decision = legacy_decisions[0]
+            if decision:
+                f.status, f.note = decision
         return findings

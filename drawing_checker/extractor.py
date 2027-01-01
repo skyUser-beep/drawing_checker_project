@@ -1,5 +1,7 @@
 """Extract DXF entities into the shared drawing data model."""
+import math
 import re
+from dataclasses import replace
 import ezdxf
 from ezdxf import bbox as ezbbox
 from .models import (
@@ -13,6 +15,7 @@ from .models import (
     TextInfo,
     PointInfo,
 )
+from .datum_references import extract_datum_references, parse_tolerance_frame
 
 INSUNITS = {0: "unitless", 1: "inch", 2: "foot", 4: "mm", 5: "cm", 6: "m"}
 DIMTYPES = {0: "linear", 1: "aligned", 2: "angular", 3: "diameter",
@@ -115,6 +118,108 @@ _LABEL_ONLY = re.compile("|".join(f"(?:{p})" for p in TITLE_PATTERNS.values()), 
 def _xy(v):
     """Convert an ezdxf point-like value into a plain numeric coordinate pair."""
     return (float(v[0]), float(v[1]))
+
+
+def _point_segment_distance(point, start, end):
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length_squared = dx * dx + dy * dy
+    if length_squared <= 1e-24:
+        return math.dist(point, start)
+    ratio = max(0.0, min(1.0, (
+        (point[0] - start[0]) * dx + (point[1] - start[1]) * dy
+    ) / length_squared))
+    return math.dist(point, (start[0] + ratio * dx, start[1] + ratio * dy))
+
+
+def _leader_target_candidates(data, point, tolerance=0.00075):
+    candidates = []
+    for line in data.lines:
+        if line.entity_handle and _point_segment_distance(point, line.start, line.end) <= tolerance:
+            candidates.append((line.entity_handle, "LINE"))
+    for circle in data.circles:
+        radial_error = abs(math.dist(point, circle.center) - circle.radius)
+        if circle.entity_handle and radial_error <= tolerance:
+            candidates.append((circle.entity_handle, "CIRCLE"))
+    for arc in data.arcs:
+        distance = math.dist(point, arc.center)
+        angle = math.degrees(math.atan2(point[1] - arc.center[1], point[0] - arc.center[0])) % 360
+        sweep = (arc.end_angle - arc.start_angle) % 360
+        offset = (angle - arc.start_angle) % 360
+        if arc.entity_handle and abs(distance - arc.radius) <= tolerance and offset <= sweep + 1e-7:
+            candidates.append((arc.entity_handle, "ARC"))
+    for polyline in data.polylines:
+        vertices = polyline.vertices
+        count = len(vertices) if polyline.closed else max(0, len(vertices) - 1)
+        if not polyline.entity_handle:
+            continue
+        if any(
+            _point_segment_distance(
+                point, vertices[index], vertices[(index + 1) % len(vertices)]
+            ) <= tolerance
+            for index in range(count)
+        ):
+            candidates.append((polyline.entity_handle, "POLYLINE"))
+    for item in data.points:
+        if item.entity_handle and math.dist(point, item.location) <= tolerance:
+            candidates.append((item.entity_handle, "POINT"))
+    for dimension in data.dims:
+        if dimension.entity_handle and any(
+            math.dist(point, feature_point) <= tolerance
+            for feature_point in dimension.key_points[1:]
+        ):
+            candidates.append((dimension.entity_handle, "DIMENSION"))
+    unique = {}
+    for handle, entity_type in candidates:
+        unique[handle] = entity_type
+    return unique
+
+
+def _link_datum_references(data, leaders):
+    linked = []
+    for reference in data.datum_references:
+        matches = [
+            leader for leader in leaders
+            if reference.entity_handle
+            and leader["annotation_handle"].upper() == reference.entity_handle.upper()
+        ]
+        if not matches:
+            linked.append(reference)
+            continue
+        target_candidates = {}
+        for leader in matches:
+            target_candidates.update(
+                _leader_target_candidates(data, leader["arrow_point"])
+            )
+        target_handles = tuple(sorted(target_candidates))
+        target_handle = target_handles[0] if len(matches) == 1 and len(target_handles) == 1 else None
+        target_type = target_candidates.get(target_handle) if target_handle else None
+        if len(matches) > 1:
+            status = "multiple_leaders"
+        elif len(target_handles) == 1:
+            status = "explicit_leader_target_candidate"
+        elif target_handles:
+            status = "ambiguous_leader_target"
+        else:
+            status = "leader_target_not_matched"
+        evidence = "; ".join(
+            f"LEADER {leader['handle']} references TOLERANCE "
+            f"{reference.entity_handle} and arrow point {leader['arrow_point']}"
+            for leader in matches
+        )
+        linked.append(
+            replace(
+                reference,
+                leader_handle=matches[0]["handle"] if len(matches) == 1 else None,
+                target_entity_handle=target_handle,
+                target_entity_type=target_type,
+                relationship_status=status,
+                target_candidates=target_handles,
+                relationship_evidence=evidence,
+                relationship_location=matches[0]["arrow_point"] if len(matches) == 1 else None,
+            )
+        )
+    data.datum_references = linked
+
 
 def _extract_dimension_annotation(dim):
     """Return rendered dimension text and its bounding box, if available."""
@@ -247,6 +352,7 @@ def _collect_texts_from_block(insert, out, depth=0, space="model"):
                         _xy(v.dxf.insert),
                         layer=v.dxf.layer,
                         space=space,
+                        entity_handle=v.dxf.get("handle"),
                     )
                 )
 
@@ -257,6 +363,7 @@ def _collect_texts_from_block(insert, out, depth=0, space="model"):
                         _xy(v.dxf.insert),
                         layer=v.dxf.layer,
                         space=space,
+                        entity_handle=v.dxf.get("handle"),
                     )
                 )
 
@@ -281,6 +388,7 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
     data.layers = [l.dxf.name for l in doc.layers]
     outline = []
     outline_set = {l.upper() for l in outline_layers}
+    leaders = []
 
     def handle_text_like(e, t, space="model"):
         """Append supported text entities and block attributes to the data."""
@@ -291,6 +399,7 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                     _xy(e.dxf.insert),
                     layer=e.dxf.layer,
                     space=space,
+                    entity_handle=e.dxf.get("handle"),
                 )
             )
 
@@ -301,6 +410,7 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                     _xy(e.dxf.insert),
                     layer=e.dxf.layer,
                     space=space,
+                    entity_handle=e.dxf.get("handle"),
                 )
             )
 
@@ -312,6 +422,7 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                         _xy(e.context.mtext.insert),
                         layer=e.dxf.layer,
                         space=space,
+                        entity_handle=e.dxf.get("handle"),
                     )
                 )
             except Exception:
@@ -326,6 +437,7 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                         tag=a.dxf.tag,
                         layer=a.dxf.layer,
                         space=space,
+                        entity_handle=a.dxf.get("handle"),
                     )
                 )
 
@@ -381,6 +493,7 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                         text_bbox,
                         space="model",
                         angle=angle,
+                        entity_handle=e.dxf.get("handle"),
                     )
                 )
 
@@ -388,7 +501,8 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                 data.points.append(
                     PointInfo(
                         _xy(e.dxf.location),
-                        e.dxf.layer
+                        e.dxf.layer,
+                        e.dxf.get("handle"),
                     )
                 )  
 
@@ -397,7 +511,8 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                     CircleInfo(
                         _xy(e.dxf.center),
                         float(e.dxf.radius),
-                        e.dxf.layer
+                        e.dxf.layer,
+                        e.dxf.get("handle"),
                     )
                 )
 
@@ -406,7 +521,8 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                     LineInfo(
                         _xy(e.dxf.start),
                         _xy(e.dxf.end),
-                        e.dxf.layer
+                        e.dxf.layer,
+                        e.dxf.get("handle"),
                     )
                 )
 
@@ -417,7 +533,8 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                         float(e.dxf.radius),
                         float(e.dxf.start_angle),
                         float(e.dxf.end_angle),
-                        e.dxf.layer
+                        e.dxf.layer,
+                        e.dxf.get("handle"),
                     )
                 )
 
@@ -441,7 +558,8 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                             float(value)
                             for value in e.weights
                         ],
-                        layer=e.dxf.layer
+                        layer=e.dxf.layer,
+                        entity_handle=e.dxf.get("handle"),
                     )
                 )
 
@@ -459,7 +577,8 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                                 float(p[2])
                                 for p in points
                             ],
-                            layer=e.dxf.layer
+                            layer=e.dxf.layer,
+                            entity_handle=e.dxf.get("handle"),
                     )
                 )
 
@@ -477,12 +596,31 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                             float(v.dxf.get("bulge", 0.0))
                             for v in vertices
                         ],
-                        layer=e.dxf.layer
+                        layer=e.dxf.layer,
+                        entity_handle=e.dxf.get("handle"),
                     )
                 )
 
             elif t == "TOLERANCE":
                 data.fcf_count += 1
+                insertion = e.dxf.get("insert")
+                data.datum_references.extend(
+                    parse_tolerance_frame(
+                        e.dxf.get("content", ""),
+                        source="dxf_tolerance",
+                        location=_xy(insertion) if insertion is not None else None,
+                        entity_handle=e.dxf.get("handle"),
+                    )
+                )
+            elif t == "LEADER":
+                vertices = [_xy(point) for point in e.vertices]
+                annotation_handle = e.dxf.get("annotation_handle")
+                if annotation_handle and vertices:
+                    leaders.append({
+                        "handle": e.dxf.get("handle"),
+                        "annotation_handle": annotation_handle,
+                        "arrow_point": vertices[0],
+                    })
             else:
                 handle_text_like(e, t)
             if t in ("LINE", "LWPOLYLINE", "POLYLINE", "ARC") and e.dxf.layer.upper() in outline_set:
@@ -504,5 +642,9 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
         box = ezbbox.extents(outline)
         if box.has_data:
             data.bbox = (box.extmin.x, box.extmin.y, box.extmax.x, box.extmax.y)
+    data.datum_references.extend(
+        extract_datum_references(data.texts, source="dxf_text")
+    )
+    _link_datum_references(data, leaders)
     data.title_block = parse_title_block(data.texts)
     return data

@@ -27,7 +27,7 @@ def run_note_checks(data, cfg, category):
                 rule.get("severity", "SUGGESTION"), rule.get("code", "M001"),
                 f"{rule['name']} note missing",
                 rule.get("message") or f"The '{category}' category normally carries a note for: {rule['name']}.",
-                suggested_verification="Add the note, or mark this finding not applicable."))
+            ))
     for rule in rules.get("conditional") or []:
         if (
             rule.get("code") == "M004"
@@ -37,5 +37,5 @@ def run_note_checks(data, cfg, category):
         if re.search(rule["when"], text, re.IGNORECASE) and not re.search(rule["require"], text, re.IGNORECASE):
             out.append(Finding(
                 rule.get("severity", "SUGGESTION"), rule.get("code", "M002"), rule["title"], rule["message"],
-                suggested_verification="Add the missing information, or mark this finding not applicable."))
+            ))
     return out

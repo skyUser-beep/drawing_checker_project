@@ -87,11 +87,33 @@ def _find_duplicate_lines(data, cfg):
     """Find identical line segments within tolerance on the same layer."""
     tol = float(cfg.get("match_tolerance", 0.01))
 
-    if tol <= 0:
+    if not math.isfinite(tol) or tol <= 0:
         tol = 0.01
 
     seen = []
     duplicates = []
+    starts = {}
+    ends = {}
+
+    def cell(point):
+        x, y = point
+        if not math.isfinite(x) or not math.isfinite(y):
+            return None
+        scaled_x, scaled_y = x / tol, y / tol
+        if not math.isfinite(scaled_x) or not math.isfinite(scaled_y):
+            return None
+        return math.floor(scaled_x), math.floor(scaled_y)
+
+    def candidates(index, layer, point):
+        point_cell = cell(point)
+        if point_cell is None:
+            return set()
+        x, y = point_cell
+        found = set()
+        for offset_x in (-1, 0, 1):
+            for offset_y in (-1, 0, 1):
+                found.update(index.get((layer, x + offset_x, y + offset_y), ()))
+        return found
 
     for line in data.lines:
         start = line.start
@@ -99,12 +121,10 @@ def _find_duplicate_lines(data, cfg):
         layer = str(line.layer).upper()
 
         is_duplicate = False
-
-        for previous in seen:
-            previous_layer, p_start, p_end = previous
-
-            if layer != previous_layer:
-                continue
+        candidate_indices = candidates(starts, layer, start)
+        candidate_indices.update(candidates(ends, layer, start))
+        for previous_index in sorted(candidate_indices):
+            previous_layer, p_start, p_end = seen[previous_index]
 
             # Compare endpoints in their original direction.
             direct_match = (
@@ -139,7 +159,14 @@ def _find_duplicate_lines(data, cfg):
         if is_duplicate:
             duplicates.append(line)
         else:
+            seen_index = len(seen)
             seen.append((layer, start, end))
+            start_cell = cell(start)
+            end_cell = cell(end)
+            if start_cell is not None:
+                starts.setdefault((layer, *start_cell), []).append(seen_index)
+            if end_cell is not None:
+                ends.setdefault((layer, *end_cell), []).append(seen_index)
 
     return duplicates
 
@@ -1135,34 +1162,46 @@ def _find_duplicate_texts(data, cfg):
     return duplicates
 
 def _find_overlapping_texts(data, cfg):
-    """Find OCR text boxes that substantially overlap on raster images."""
+    """Return connected groups of substantially overlapping OCR text boxes."""
     if getattr(data, "source", "") != "image":
         return []
 
     texts = data.texts
-    overlapping = []
+    parent = list(range(len(texts)))
 
-    for i, first in enumerate(texts):
-        box1 = first.bbox
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
 
-        if not box1 or len(box1) != 4:
+    def union(first, second):
+        root_a = find(first)
+        root_b = find(second)
+        if root_a != root_b:
+            parent[root_b] = root_a
+
+    valid = {}
+
+    for index, item in enumerate(texts):
+        box = item.bbox
+        if not box or len(box) != 4:
             continue
 
-        x1_min, y1_min, x1_max, y1_max = box1
-
-        if x1_max <= x1_min or y1_max <= y1_min:
+        x0, y0, x1, y1 = box
+        if x1 <= x0 or y1 <= y0:
             continue
 
-        for second in texts[i + 1:]:
-            box2 = second.bbox
+        valid[index] = (x0, y0, x1, y1)
 
-            if not box2 or len(box2) != 4:
-                continue
+    indices = list(valid)
 
-            x2_min, y2_min, x2_max, y2_max = box2
+    for position, first_index in enumerate(indices):
+        x1_min, y1_min, x1_max, y1_max = valid[first_index]
+        area1 = (x1_max - x1_min) * (y1_max - y1_min)
 
-            if x2_max <= x2_min or y2_max <= y2_min:
-                continue
+        for second_index in indices[position + 1:]:
+            x2_min, y2_min, x2_max, y2_max = valid[second_index]
 
             overlap_width = min(x1_max, x2_max) - max(x1_min, x2_min)
             overlap_height = min(y1_max, y2_max) - max(y1_min, y2_min)
@@ -1170,21 +1209,51 @@ def _find_overlapping_texts(data, cfg):
             if overlap_width <= 0 or overlap_height <= 0:
                 continue
 
-            overlap_area = overlap_width * overlap_height
-            area1 = (x1_max - x1_min) * (y1_max - y1_min)
             area2 = (x2_max - x2_min) * (y2_max - y2_min)
-
             smaller_area = min(area1, area2)
 
-            if smaller_area <= 0:
-                continue
+            if smaller_area > 0:
+                ratio = (overlap_width * overlap_height) / smaller_area
+                if ratio >= 0.5:
+                    union(first_index, second_index)
 
-            overlap_ratio = overlap_area / smaller_area
+    groups = {}
+    for index in indices:
+        root = find(index)
+        groups.setdefault(root, []).append(texts[index])
 
-            if overlap_ratio >= 0.5:
-                overlapping.append(second)
+    return [group for group in groups.values() if len(group) > 1]
 
-    return overlapping
+
+def run_image_text_checks(data, cfg=None):
+    """Run image-only OCR text-box overlap checks."""
+    if getattr(data, "source", "") != "image":
+        return []
+
+    overlapping_groups = _find_overlapping_texts(data, cfg or {})
+    findings = []
+
+    for group in overlapping_groups:
+        first = group[0]
+        descriptions = [
+            f"'{item.text.strip()}' bbox={item.bbox}"
+            for item in group
+        ]
+
+        findings.append(Finding(
+            "SUGGESTION",
+            "G017",
+            "Overlapping text regions",
+            (
+                f"{len(group)} OCR text regions overlap in the same area. "
+                "Please verify whether the text is readable and correctly separated."
+            ),
+            location=first.pos,
+            evidence="; ".join(descriptions),
+        ))
+
+    return findings
+
 
 def _find_text_outside_boundary(data, cfg):
     """Find model-space CAD text insertion points outside the drawing boundary."""
@@ -1539,24 +1608,43 @@ def _find_overlapping_lines(data, cfg):
 
     overlaps = []
 
-    for i, first in enumerate(data.lines):
-        ax, ay = first.start
-        bx, by = first.end
+    entries = []
+    for index, line in enumerate(data.lines):
+        x1, y1 = line.start
+        x2, y2 = line.end
+        entries.append(
+            (
+                min(x1, x2),
+                max(x1, x2),
+                min(y1, y2),
+                max(y1, y2),
+                index,
+                line,
+            )
+        )
 
-        dx = bx - ax
-        dy = by - ay
-        length = math.hypot(dx, dy)
+    entries.sort(key=lambda item: (item[0], item[4]))
+    active = []
 
-        if length <= tol:
-            continue
-
-        ux = dx / length
-        uy = dy / length
-
-        for second in data.lines[i + 1:]:
-            if str(first.layer).upper() != str(second.layer).upper():
+    for current in entries:
+        min_x, max_x, min_y, max_y, current_index, current_line = current
+        active = [entry for entry in active if entry[1] >= min_x - tol]
+        for candidate in active:
+            _, _, candidate_min_y, candidate_max_y, candidate_index, candidate_line = candidate
+            if (
+                candidate_max_y < min_y - tol
+                or candidate_min_y > max_y + tol
+                or str(current_line.layer).upper() != str(candidate_line.layer).upper()
+            ):
                 continue
 
+            if current_index < candidate_index:
+                first, second = current_line, candidate_line
+            else:
+                first, second = candidate_line, current_line
+
+            ax, ay = first.start
+            bx, by = first.end
             cx, cy = second.start
             ex, ey = second.end
 
@@ -1572,6 +1660,16 @@ def _find_overlapping_lines(data, cfg):
 
             if direct or reverse:
                 continue
+
+            dx = bx - ax
+            dy = by - ay
+            length = math.hypot(dx, dy)
+
+            if length <= tol:
+                continue
+
+            ux = dx / length
+            uy = dy / length
 
             # Both endpoints of the second line must lie near
             # the infinite line containing the first segment.
@@ -1609,10 +1707,20 @@ def _find_overlapping_lines(data, cfg):
             )
 
             overlaps.append(
-                (first, second, location, overlap_length)
+                (
+                    first,
+                    second,
+                    location,
+                    overlap_length,
+                    min(current_index, candidate_index),
+                    max(current_index, candidate_index),
+                )
             )
 
-    return overlaps
+        active.append(current)
+
+    overlaps.sort(key=lambda item: (item[4], item[5]))
+    return [item[:4] for item in overlaps]
 
 def _find_short_lines(data, cfg):
     """Find zero-length or unusually short LINE entities."""
@@ -1802,6 +1910,336 @@ def _find_isolated_lines(data, cfg):
             isolated.append(line)
 
     return isolated
+
+def _highlight_circle(circle):
+    if not all(
+        math.isfinite(value)
+        for value in (circle.center[0], circle.center[1], circle.radius)
+    ):
+        return []
+    count = 64
+    return [
+        (
+            circle.center[0] + circle.radius * math.cos(2 * math.pi * index / count),
+            circle.center[1] + circle.radius * math.sin(2 * math.pi * index / count),
+        )
+        for index in range(count + 1)
+    ]
+
+
+def _highlight_arc(arc):
+    if not all(
+        math.isfinite(value)
+        for value in (
+            arc.center[0], arc.center[1], arc.radius,
+            arc.start_angle, arc.end_angle,
+        )
+    ):
+        return []
+    start = math.radians(arc.start_angle)
+    sweep = math.radians((arc.end_angle - arc.start_angle) % 360.0)
+    count = max(2, math.ceil(abs(sweep) / (math.pi / 48)))
+    return [
+        (
+            arc.center[0] + arc.radius * math.cos(start + sweep * index / count),
+            arc.center[1] + arc.radius * math.sin(start + sweep * index / count),
+        )
+        for index in range(count + 1)
+    ]
+
+
+def _highlight_polyline(polyline):
+    vertices = polyline.vertices
+    if len(vertices) < 2:
+        return []
+    bulges = (list(polyline.bulges) + [0.0] * len(vertices))[:len(vertices)]
+    segments = len(vertices) if polyline.closed else len(vertices) - 1
+    points = [vertices[0]]
+    for index in range(segments):
+        start = vertices[index]
+        end = vertices[(index + 1) % len(vertices)]
+        if not all(math.isfinite(value) for value in (*start, *end)):
+            continue
+        bulge = bulges[index]
+        if not math.isfinite(bulge) or abs(bulge) <= 1e-12:
+            points.append(end)
+            continue
+        chord = math.dist(start, end)
+        if chord <= 1e-12:
+            points.append(end)
+            continue
+        sweep = 4 * math.atan(bulge)
+        radius = chord * (1 + bulge * bulge) / (4 * abs(bulge))
+        offset = chord * (1 - bulge * bulge) / (4 * bulge)
+        if not math.isfinite(radius) or not math.isfinite(offset):
+            continue
+        midpoint = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+        left = (-(end[1] - start[1]) / chord, (end[0] - start[0]) / chord)
+        center = (midpoint[0] + left[0] * offset, midpoint[1] + left[1] * offset)
+        start_angle = math.atan2(start[1] - center[1], start[0] - center[0])
+        count = max(2, math.ceil(abs(sweep) / (math.pi / 48)))
+        points.extend(
+            (
+                center[0] + radius * math.cos(start_angle + sweep * step / count),
+                center[1] + radius * math.sin(start_angle + sweep * step / count),
+            )
+            for step in range(1, count + 1)
+        )
+    return points
+
+
+def _highlight_dimension(dimension):
+    points = dimension.key_points
+    paths = []
+    if len(points) >= 3:
+        paths.extend(([points[0], points[1]], [points[0], points[2]], [points[1], points[2]]))
+    elif len(points) >= 2:
+        paths.append(list(points[:2]))
+    if dimension.text_bbox and len(dimension.text_bbox) == 4:
+        x0, y0, x1, y1 = dimension.text_bbox
+        if all(math.isfinite(float(value)) for value in (x0, y0, x1, y1)):
+            paths.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
+    return paths
+
+
+def _point_segment_distance(point, start, end):
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length_squared = dx * dx + dy * dy
+    if length_squared <= 1e-24:
+        return math.dist(point, start)
+    ratio = max(0.0, min(1.0, (
+        (point[0] - start[0]) * dx + (point[1] - start[1]) * dy
+    ) / length_squared))
+    return math.dist(point, (start[0] + ratio * dx, start[1] + ratio * dy))
+
+
+def attach_geometry_highlights(data, findings, cfg=None):
+    """Attach source-entity paths only when a finding maps to extracted geometry."""
+    cfg = cfg or {}
+    tolerance = float(cfg.get("match_tolerance", 0.01))
+    if not math.isfinite(tolerance) or tolerance <= 0:
+        tolerance = 0.01
+
+    circle_codes = {
+        "G001", "G004", "G005", "G013", "G014", "D006", "H001", "H003",
+        "H005", "REV003",
+    }
+    line_codes = {"G006", "G009", "G010", "D001", "D003", "REV007"}
+    arc_codes = {"G012", "D002", "REV009"}
+    dimension_codes = {
+        "G002", "G003", "G019", "G020", "G021", "G022", "G023", "G024",
+        "DI001", "DI002", "DI003", "D004", "T001", "T002", "T003",
+        "T004", "TI001", "TI002",
+    }
+    polyline_codes = {"G011", "REV008"} | {f"G{code:03d}" for code in range(26, 43)}
+    text_codes = {"G016", "G017", "G018"}
+
+    for finding in findings:
+        if finding.highlight_geometry:
+            continue
+        if finding.code == "D005":
+            callout = re.search(r"callout '([^']+)'", finding.message)
+            if callout:
+                normalized = re.sub(r"\s+", "", callout.group(1)).casefold()
+                paths = []
+                for text in data.texts:
+                    if (
+                        not text.bbox
+                        or (
+                            data.source == "pdf"
+                            and text.page_number != finding.page_number
+                        )
+                    ):
+                        continue
+                    text_value = re.sub(r"\s+", "", text.text).casefold()
+                    if normalized not in text_value:
+                        continue
+                    x0, y0, x1, y1 = text.bbox
+                    paths.append([
+                        (x0, y0), (x1, y0), (x1, y1),
+                        (x0, y1), (x0, y0),
+                    ])
+                if paths:
+                    finding.highlight_geometry = paths
+            continue
+        if not finding.location:
+            continue
+        location = finding.location
+        paths = []
+        code = finding.code
+
+        if code in circle_codes or code.startswith("HI"):
+            matches = [
+                circle for circle in data.circles
+                if math.dist(location, circle.center) <= tolerance
+            ]
+            if code == "G005":
+                matches = list(data.circles)
+            paths.extend(_highlight_circle(circle) for circle in matches)
+
+        elif code in line_codes:
+            paths.extend(
+                [line.start, line.end]
+                for line in data.lines
+                if _point_segment_distance(location, line.start, line.end) <= tolerance
+            )
+            if not paths:
+                for polyline in data.polylines:
+                    path = _highlight_polyline(polyline)
+                    if any(
+                        _point_segment_distance(location, start, end) <= tolerance
+                        for start, end in zip(path, path[1:])
+                    ):
+                        if len(path) >= 2:
+                            paths.append(path)
+            if not paths and code == "G006":
+                paths.extend(
+                    _highlight_arc(arc)
+                    for arc in data.arcs
+                    if any(
+                        math.dist(location, point) <= tolerance
+                        for point in _highlight_arc(arc)[::4]
+                    )
+                )
+
+        elif code in arc_codes:
+            paths.extend(
+                _highlight_arc(arc)
+                for arc in data.arcs
+                if math.dist(location, arc.center) <= tolerance
+            )
+
+        elif code in dimension_codes:
+            matches = [
+                dimension for dimension in data.dims
+                if dimension.pos is not None
+                and math.dist(location, dimension.pos) <= tolerance
+            ]
+            if matches and code in {"G003", "G019"}:
+                reference = matches[0]
+                feature = reference.key_points[1:3]
+                matches.extend(
+                    dimension for dimension in data.dims
+                    if dimension is not reference
+                    and dimension.dtype == reference.dtype
+                    and len(dimension.key_points) >= 3
+                    and len(feature) == 2
+                    and all(
+                        math.dist(first, second) <= tolerance
+                        for first, second in zip(feature, dimension.key_points[1:3])
+                    )
+                )
+            if matches and code == "D004":
+                reference = matches[0]
+                if len(reference.key_points) >= 3:
+                    line_point = reference.key_points[0]
+                    matches.extend(
+                        dimension for dimension in data.dims
+                        if dimension is not reference
+                        and dimension.dtype in ("linear", "aligned")
+                        and len(dimension.key_points) >= 3
+                        and dimension.angle is not None
+                        and reference.angle is not None
+                        and abs(dimension.angle - reference.angle) <= 1.0
+                        and math.dist(dimension.key_points[0], line_point) <= 0.06
+                    )
+            if matches and code == "G020":
+                boxes = [dimension.text_bbox for dimension in matches if dimension.text_bbox]
+                matches.extend(
+                    dimension for dimension in data.dims
+                    if dimension.text_bbox and any(
+                        min(box[2], dimension.text_bbox[2]) > max(box[0], dimension.text_bbox[0])
+                        and min(box[3], dimension.text_bbox[3]) > max(box[1], dimension.text_bbox[1])
+                        for box in boxes
+                    )
+                )
+            for dimension in matches:
+                paths.extend(_highlight_dimension(dimension))
+
+        elif code in text_codes:
+            for text in data.texts:
+                if (
+                    text.bbox
+                    and (
+                        data.source != "pdf"
+                        or text.page_number == finding.page_number
+                    )
+                    and math.dist(location, text.pos) <= tolerance
+                ):
+                    x0, y0, x1, y1 = text.bbox
+                    paths.append([
+                        (x0, y0), (x1, y0), (x1, y1),
+                        (x0, y1), (x0, y0),
+                    ])
+
+        elif code in polyline_codes:
+            for polyline in data.polylines:
+                path = _highlight_polyline(polyline)
+                if any(
+                    _point_segment_distance(location, start, end) <= tolerance
+                    for start, end in zip(path, path[1:])
+                ):
+                    if len(path) >= 2:
+                        paths.append(path)
+
+        elif data.source == "image":
+            candidates = [
+                item.bbox for item in data.texts
+                if item.bbox and math.dist(location, item.pos) <= tolerance
+            ]
+            candidates.extend(
+                prediction.bbox for prediction in data.dimension_predictions
+                if prediction.bbox and math.dist(location, prediction.location) <= tolerance
+            )
+            candidates.extend(
+                symbol.get("bbox")
+                for symbol in data.symbol_predictions
+                if symbol.get("bbox")
+                and symbol.get("location")
+                and math.dist(location, symbol["location"]) <= tolerance
+            )
+            for bbox in candidates:
+                x0, y0, x1, y1 = bbox
+                paths.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
+        else:
+            for item in data.texts:
+                if (
+                    not item.bbox
+                    or (
+                        data.source == "pdf"
+                        and item.page_number != finding.page_number
+                    )
+                ):
+                    continue
+                x0, y0, x1, y1 = item.bbox
+                if x0 - tolerance <= location[0] <= x1 + tolerance and y0 - tolerance <= location[1] <= y1 + tolerance:
+                    paths.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
+
+        if data.source == "pdf" and not paths:
+            for item in data.texts:
+                if (
+                    not item.bbox
+                    or item.page_number != finding.page_number
+                ):
+                    continue
+                x0, y0, x1, y1 = item.bbox
+                if x0 <= location[0] <= x1 and y0 <= location[1] <= y1:
+                    paths.append([
+                        (x0, y0), (x1, y0), (x1, y1),
+                        (x0, y1), (x0, y0),
+                    ])
+
+        finite_paths = [
+            path for path in paths
+            if len(path) >= 2 and all(
+                math.isfinite(float(coordinate))
+                for point in path
+                for coordinate in point
+            )
+        ]
+        if finite_paths:
+            finding.highlight_geometry = finite_paths
+
 
 def run_geometry(data, cfg, category):
     """Compare CAD dimensions, circles, and outline geometry."""
@@ -2060,6 +2498,7 @@ def run_geometry(data, cfg, category):
             f"A line segment on layer '{line.layer}' appears to be duplicated.",
             location=line.start,
             evidence=f"start={line.start}, end={line.end}, layer={line.layer}",
+            highlight_geometry=[[line.start, line.end]],
         ))
 
     # G008: partially overlapping line geometry
@@ -2079,6 +2518,10 @@ def run_geometry(data, cfg, category):
                 f"second={second.start}->{second.end}, "
                 f"overlap={overlap_length:.2f}"
             ),
+            highlight_geometry=[
+                [first.start, first.end],
+                [second.start, second.end],
+            ],
         ))
 
     # G009: zero-length or unusually short lines

@@ -41,7 +41,7 @@ _INCHES = re.compile(
     r"(?:INCH(?:ES)?|IN)\b",
     re.IGNORECASE,
 )
-_COUNT_PREFIX = re.compile(r"\d+(?:\.\d+)?\s*[xX]\s*$")
+_COUNT_PREFIX = re.compile(r"(?P<count>\d+(?:\.\d+)?)\s*[xX]\s*$")
 _TOLERANCE_ONLY_PREFIX = re.compile(r"\s*(?:±|\+/-|[+\-\u2212])\s*$")
 _INCOMPLETE_TOLERANCE = re.compile(
     r"^\s*(?:(?:±|[+\-\u2212])\s*(?:/\s*[+\-\u2212]?)?|/\s*[+\-\u2212]?)\s*$"
@@ -160,6 +160,15 @@ def parse_dimensions(texts, default_unit=None):
                 for item in (tolerance, tolerance_upper, tolerance_lower)
             ):
                 continue
+            count_match = _COUNT_PREFIX.search(prefix)
+            quantity = None
+            ambiguous_quantity = False
+            if count_match and (marker or angle or unit_text or tolerance_text):
+                count_value = float(count_match.group("count"))
+                if math.isfinite(count_value) and count_value > 0 and count_value.is_integer():
+                    quantity = int(count_value)
+                else:
+                    ambiguous_quantity = True
             ambiguous_zero_padding = (
                 _ZERO_PADDED_INTEGER.fullmatch(match.group("value")) is not None
                 and not (marker or angle or unit_text or tolerance_text)
@@ -177,7 +186,13 @@ def parse_dimensions(texts, default_unit=None):
                     value_text=match.group("value"),
                     tolerance_upper=tolerance_upper,
                     tolerance_lower=tolerance_lower,
-                    needs_review=normalization_changed or ambiguous_zero_padding,
+                    needs_review=(
+                        normalization_changed
+                        or ambiguous_zero_padding
+                        or ambiguous_quantity
+                    ),
+                    quantity=quantity,
+                    page_number=text_info.page_number,
                 )
             )
     return _deduplicate_dimension_predictions(
@@ -209,6 +224,7 @@ def _deduplicate_dimension_predictions(predictions):
             )
             or first.tolerance_upper != second.tolerance_upper
             or first.tolerance_lower != second.tolerance_lower
+            or first.quantity != second.quantity
         ):
             return False
 

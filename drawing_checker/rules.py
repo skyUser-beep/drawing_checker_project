@@ -42,7 +42,7 @@ def _callouts(data):
             text = dimension.display_text
         if text:
             texts.append(TextInfo(text, dimension.pos or (0.0, 0.0)))
-    return callout_blocks(texts)
+    return callout_blocks(texts, include_page=True)
 
 
 def _has_diameter(flat):
@@ -96,14 +96,37 @@ def run_rules(data, cfg, category):
 
     # Callouts are read as whole blocks because OCR splits one note over several lines.
     seen_callouts = set()
-    for block, pos in _callouts(data):
-        where = pos if data.source == "dxf" else None
+    callouts = _callouts(data)
+    flattened_callouts = [" ".join(block.split()) for block, _, _ in callouts]
+    has_counterbore_callout = any(
+        _COUNTERBORE.search(block) and _has_diameter(block)
+        for block in flattened_callouts
+    )
+    has_countersink_callout = any(
+        _COUNTERSINK.search(block)
+        and _has_diameter(block)
+        and re.search(r"\d\s*(?:°|DEG(?:REES)?)|ANGLE", block, re.I)
+        for block in flattened_callouts
+    )
+    has_thread_callout = any(
+        _THREAD_DESIGNATION.search(block)
+        for block in flattened_callouts
+    )
+    has_complete_thread_callout = any(
+        _THREAD_DESIGNATION.search(block) and _DEPTH.search(block)
+        for block in flattened_callouts
+    )
+    for block, pos, page_number in callouts:
+        where = pos if data.source in ("dxf", "pdf") else None
+        source_page = page_number if data.source == "pdf" else None
         flat = " ".join(block.split())
         normalized = flat.casefold()
+        caption_only = not re.search(r"\d", flat)
         # External unified threads are a shaft length, not a hole depth.
         if (
             _check_enabled(cfg, "thread_depth")
             and _THREAD_CALLOUT.search(flat)
+            and not (caption_only and has_complete_thread_callout)
             and not _DEPTH.search(flat)
             and not re.search(r"\b[123]A\b", flat, re.I)
             and ("R007", normalized) not in seen_callouts
@@ -112,10 +135,12 @@ def run_rules(data, cfg, category):
             out.append(Finding("WARNING", "R007", "Thread depth missing",
                                f"Thread callout '{flat}' has no depth or THRU indication.",
                                location=where, evidence=f"thread_callout={flat}",
+                               page_number=source_page,
                                suggested_verification="Confirm the thread is a blind hole and specify its thread depth or THRU condition."))
         if (
             _check_enabled(cfg, "thread_specification")
             and _THREAD_MARKER.search(flat)
+            and not (caption_only and has_thread_callout)
             and not _THREAD_DESIGNATION.search(flat)
             and ("R014", normalized) not in seen_callouts
         ):
@@ -124,11 +149,13 @@ def run_rules(data, cfg, category):
                 "WARNING", "R014", "Thread designation missing",
                 f"Threaded-hole callout '{flat}' does not state a supported thread designation.",
                 location=where, evidence=f"thread_marker={_THREAD_MARKER.search(flat).group(0)}",
+                page_number=source_page,
                 suggested_verification="Specify the applicable thread standard and size, such as an M-series, UNC, UNF, or other drawing-standard designation.",
             ))
         if (
             _COUNTERBORE.search(flat)
             and _check_enabled(cfg, "counterbore_depth")
+            and not (caption_only and has_counterbore_callout)
             and not _DEPTH.search(flat)
             and ("R009", normalized) not in seen_callouts
         ):
@@ -136,10 +163,12 @@ def run_rules(data, cfg, category):
             out.append(Finding("WARNING", "R009", "Counterbore depth missing",
                                f"Counterbore callout '{flat}' has no depth or THRU indication.",
                                location=where, evidence=f"counterbore_callout={flat}",
+                               page_number=source_page,
                                suggested_verification="Specify counterbore depth or explicitly indicate a through feature."))
         if (
             _COUNTERBORE.search(flat)
             and _check_enabled(cfg, "counterbore_diameter")
+            and not (caption_only and has_counterbore_callout)
             and not _has_diameter(flat)
             and ("R012", normalized) not in seen_callouts
         ):
@@ -148,11 +177,13 @@ def run_rules(data, cfg, category):
                 "WARNING", "R012", "Counterbore diameter missing",
                 f"Counterbore callout '{flat}' does not state an explicit counterbore diameter.",
                 location=where, evidence=f"counterbore_callout={flat}",
+                page_number=source_page,
                 suggested_verification="Add or verify the counterbore diameter using the drawing's diameter notation.",
             ))
         if (
             _COUNTERSINK.search(flat)
             and _check_enabled(cfg, "countersink_angle")
+            and not (caption_only and has_countersink_callout)
             and not re.search(r"\d\s*(?:°|DEG(?:REES)?)|ANGLE", flat, re.I)
             and ("R010", normalized) not in seen_callouts
         ):
@@ -160,10 +191,12 @@ def run_rules(data, cfg, category):
             out.append(Finding("WARNING", "R010", "Countersink angle missing",
                                f"Countersink callout '{flat}' has no angle.",
                                location=where, evidence=f"countersink_callout={flat}",
+                               page_number=source_page,
                                suggested_verification="Specify the countersink included angle or verify the applicable standard callout."))
         if (
             _COUNTERSINK.search(flat)
             and _check_enabled(cfg, "countersink_diameter")
+            and not (caption_only and has_countersink_callout)
             and not _has_diameter(flat)
             and ("R013", normalized) not in seen_callouts
         ):
@@ -172,6 +205,7 @@ def run_rules(data, cfg, category):
                 "WARNING", "R013", "Countersink diameter missing",
                 f"Countersink callout '{flat}' does not state an explicit countersink diameter.",
                 location=where, evidence=f"countersink_callout={flat}",
+                page_number=source_page,
                 suggested_verification="Add or verify the countersink diameter using the drawing's diameter notation.",
             ))
     return out

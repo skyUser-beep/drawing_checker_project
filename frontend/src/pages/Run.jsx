@@ -39,6 +39,10 @@ export default function Run() {
   const [auditFindingSearch, setAuditFindingSearch] = useState("");
   const [auditStatus, setAuditStatus] = useState("all");
   const [auditSort, setAuditSort] = useState("newest");
+  const pdfPageUrl = useCallback(
+    (page) => api.pdfPageUrl(run?.id, page),
+    [run?.id]
+  );
 
   const load = useCallback(async () => {
     try {
@@ -186,6 +190,10 @@ export default function Run() {
 
   const choose = (index) => {
     setSelected(index);
+    document.getElementById("drawing-preview")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
+  const chooseFromPreview = (index) => {
+    setSelected(index);
     document.getElementById(`f${index}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   };
 
@@ -207,6 +215,7 @@ export default function Run() {
     : imageBlocked ? <Pill tone="err">Manual review required</Pill>
     : <Pill tone="warn">Ready for sign-off</Pill>;
   const info = run.image;
+  const datumReferences = run.datum_references || info?.datum_references || [];
   const otherNotes = (run.notes || []).filter((n) => !n.startsWith("Image validation:"));
 
   return (
@@ -375,12 +384,45 @@ export default function Run() {
 </section>
 
       <div className="layout">
-        <Preview preview={run.preview} image={info} selected={selected} onSelect={choose} />
+        <Preview
+          preview={run.preview}
+          image={info}
+          selected={selected}
+          selectedFinding={selected === null ? null : run.findings[selected]}
+          pdfPageUrl={pdfPageUrl}
+          onSelect={chooseFromPreview}
+        />
         <section className="findings-column">
           <div className="findings-panel-heading">
             <div><div className="eyebrow">REVIEW QUEUE</div><h2>Inspection findings</h2></div>
             <Pill tone="gray">{c.total} total</Pill>
           </div>
+          {datumReferences.length > 0 && (
+            <section className="card" aria-labelledby="datum-reference-heading">
+              <h3 id="datum-reference-heading">Datum references</h3>
+              <div className="scroll-x">
+                <table>
+                  <thead>
+                    <tr><th>Label</th><th>Role</th><th>Modifier</th><th>Source</th><th>Relationship</th><th>Target entity</th><th>Evidence</th></tr>
+                  </thead>
+                  <tbody>
+                    {datumReferences.map((reference, index) => (
+                      <tr key={`${reference.role}-${reference.label}-${index}`}>
+                        <td>{reference.label}</td>
+                        <td>{String(reference.role || "").replaceAll("_", " ")}</td>
+                        <td>{reference.modifier || "—"}</td>
+                        <td>{reference.source}</td>
+                        <td>{String(reference.relationship_status || "unlinked").replace(/_/g, " ")}</td>
+                        <td>{reference.target_entity_handle || reference.target_candidates?.join(", ") || "Not resolved"}{reference.target_entity_type ? ` (${reference.target_entity_type})` : ""}</td>
+                        <td>{reference.relationship_evidence || "No explicit leader relationship found."}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="hint">Explicit DXF leader links are relationship candidates, not confirmed constraints. Verify every reference and target in the source drawing; OCR-only references remain unlinked.</p>
+            </section>
+          )}
           <label className="search-field finding-search">
             <span className="search-icon" aria-hidden="true">⌕</span>
             <input aria-label="Search findings" value={search} onChange={(e) => setSearch(e.target.value)}
@@ -417,12 +459,12 @@ export default function Run() {
                 </div>
                 {group.items.map(([finding, index]) => (
                   <FindingCard key={index} finding={finding} index={index} selected={selected === index}
-                               onSelect={setSelected} onStatus={setStatus} />
+                               onSelect={choose} onStatus={setStatus} />
                 ))}
               </section>
             ) : (
               <FindingCard key={group.item[1]} finding={group.item[0]} index={group.item[1]}
-                           selected={selected === group.item[1]} onSelect={setSelected} onStatus={setStatus} />
+                           selected={selected === group.item[1]} onSelect={choose} onStatus={setStatus} />
             )
           ))}
           {run.findings.length > 0 && visible.length === 0 && (

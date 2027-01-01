@@ -584,6 +584,13 @@ tbody tr:hover {
   flex: 1;
 }
 
+.pdf-pages {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
 .vp {
   overflow: auto;
   max-height: 72vh;
@@ -1024,6 +1031,64 @@ tbody tr:hover {
 .ov rect.sel {
   stroke-width: 5;
   fill: rgba(36,87,245,.12);
+}
+
+.ov .finding-path {
+  fill: none;
+  stroke: #1a73e8;
+  stroke-width: 3;
+  stroke-linejoin: round;
+  cursor: pointer;
+  vector-effect: non-scaling-stroke;
+}
+
+.ov .finding-path.error {
+  stroke: #d93025;
+}
+
+.ov .finding-path.warning {
+  stroke: #e8a200;
+}
+
+.ov .finding-path.suggestion {
+  stroke: #1a73e8;
+}
+
+.has-sel .ov .finding-path:not(.sel) {
+  opacity: .2;
+}
+
+.ov .finding-path.sel {
+  stroke-width: 5;
+}
+
+.ov .finding-location {
+  fill: rgba(26, 115, 232, .12);
+  stroke: #1a73e8;
+  stroke-width: 2;
+  cursor: pointer;
+  vector-effect: non-scaling-stroke;
+}
+
+.ov .finding-location.error {
+  stroke: #d93025;
+}
+
+.ov .finding-location.warning {
+  stroke: #e8a200;
+}
+
+.ov .finding-location.suggestion {
+  stroke: #1a73e8;
+}
+
+.has-sel .ov .finding-location:not(.sel) {
+  opacity: .2;
+}
+
+.ov .finding-location.sel {
+  fill: rgba(26, 115, 232, .28);
+  stroke-width: 4;
 }
 
 .note-edit {

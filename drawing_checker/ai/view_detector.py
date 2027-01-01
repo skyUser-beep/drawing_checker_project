@@ -43,9 +43,22 @@ def detect_view_regions(geometry, image_size, gap_ratio=0.025):
             index = parents[index]
         return index
 
-    for i, first in enumerate(items):
-        a = first["bbox"]
-        for j in range(i + 1, len(items)):
+    ordered = sorted(
+        range(len(items)),
+        key=lambda index: (
+            items[index]["bbox"][0],
+            items[index]["bbox"][1],
+            index,
+        ),
+    )
+    active = []
+    for i in ordered:
+        a = items[i]["bbox"]
+        active = [
+            j for j in active
+            if items[j]["bbox"][2] + gap >= a[0]
+        ]
+        for j in active:
             b = items[j]["bbox"]
             dx = max(0.0, a[0] - b[2], b[0] - a[2])
             dy = max(0.0, a[1] - b[3], b[1] - a[3])
@@ -53,6 +66,7 @@ def detect_view_regions(geometry, image_size, gap_ratio=0.025):
                 ri, rj = root(i), root(j)
                 if ri != rj:
                     parents[rj] = ri
+        active.append(i)
 
     groups = {}
     for index, item in enumerate(items):

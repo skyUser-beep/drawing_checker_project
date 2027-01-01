@@ -50,6 +50,12 @@ def build_pdf(path, *, title, category, findings, preview=None, title_block=None
     for number, f in enumerate(findings, 1):
         colour = SEVERITY_COLOUR[f["severity"]]
         extra = ""
+        if f.get("code") == "AI003":
+            extra += (
+                "<br/><b>Association status: Not verified - engineer review required.</b>"
+                "<br/>No sufficiently confident dimension-to-feature relationship was established. "
+                "Any nearby geometry is only a review hint, not proof of association."
+            )
         if f.get("evidence"):
             extra += f"<br/><i>{_e(f['evidence'])}</i>"
         if f.get("suggested_verification"):
@@ -60,6 +66,9 @@ def build_pdf(path, *, title, category, findings, preview=None, title_block=None
             extra += f"<br/>Engineer note: {_e(f['note'])}"
         if f.get("finding_id"):
             extra += f"<br/>Finding ID: {_e(f['finding_id'])}"
+        page = f.get("page_number")
+        if page is not None:
+            extra += f"<br/>PDF page: {_e(page)}"
         rows.append(
             f"<tr><td>{number}</td><td style='color:{colour}'><b>{f['severity']}</b></td><td>{_e(f['code'])}</td>"
             f"<td><b>{_e(f['title'])}</b><br/>{_e(f['message'])}{extra}</td>"
@@ -161,21 +170,19 @@ def build_pdf(path, *, title, category, findings, preview=None, title_block=None
                 if changed_at is not None else "n/a"
             )
             audit_rows.append(
-                f"<tr><td>{_e(entry.get('finding_id'))}</td>"
-                f"<td>{_e(entry.get('previous_status'))} -&gt; {_e(entry.get('new_status'))}</td>"
-                f"<td>{_e(entry.get('reviewer'))}</td><td>{_e(entry.get('note'))}</td>"
-                f"<td>{_e(changed_text)}</td></tr>"
+                "<div style='border:1px solid #bbb;padding:6px;margin:6px 0'>"
+                f"<b>Finding ID:</b> {_e(entry.get('finding_id'))}<br/>"
+                f"<b>Status:</b> {_e(entry.get('previous_status'))} -&gt; "
+                f"{_e(entry.get('new_status'))}<br/>"
+                f"<b>Reviewer:</b> {_e(entry.get('reviewer')) or 'Not specified'}<br/>"
+                f"<p><b>Decision note:</b> {_e(entry.get('note')) or 'None'}</p>"
+                f"<b>Changed at:</b> {_e(changed_text)}"
+                "</div>"
             )
-        audit_rows_html = "".join(audit_rows) or (
-            "<tr><td colspan='5'>No review changes recorded.</td></tr>"
-        )
+        audit_rows_html = "".join(audit_rows) or "<p>No review changes recorded.</p>"
         audit_section = (
             "<h2>Review audit history</h2>"
-            "<table width='100%' border='1' cellpadding='4'>"
-            "<tr><td><b>Finding ID</b></td><td><b>Status change</b></td>"
-            "<td><b>Reviewer</b></td><td><b>Decision note</b></td><td><b>Changed at</b></td></tr>"
             f"{audit_rows_html}"
-            "</table>"
         )
     else:
         audit_section = ""

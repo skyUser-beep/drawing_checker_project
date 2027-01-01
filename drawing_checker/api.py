@@ -6,6 +6,7 @@ server-rendered pages (``webapp.py``) are used. The engine, review store and his
 the same ones used by the CLI, desktop app and classic web pages.
 """
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -14,7 +15,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
@@ -22,7 +23,7 @@ from .ai.dimension_parser import REVIEW_CONFIDENCE
 from .check_outcomes import collect_check_outcomes
 from .engine import SUPPORTED, load_config, verify
 from .extractor import extract
-from .history import HistoryDB
+from .history import ApprovedDrawingExists, HistoryDB
 from .models import Finding
 from .evaluation import acceptance_stats
 from .report import build_preview
@@ -64,7 +65,37 @@ def counts(findings):
 def image_overlay(data, findings):
     """Boxes and tables the React viewer draws on top of a raster preview."""
     markers = []
+    locations = []
     for index, finding in enumerate(findings):
+        if data.source == "pdf":
+            page_number = finding.page_number
+            page_size = (
+                data.page_sizes[page_number - 1]
+                if page_number is not None
+                and 1 <= page_number <= len(data.page_sizes)
+                else (None, None)
+            )
+            width, height = page_size
+        else:
+            page_number = None
+            width, height = data.image_size or (None, None)
+        if (
+            finding.location
+            and width is not None
+            and height is not None
+            and all(math.isfinite(float(value)) for value in finding.location)
+            and 0 <= finding.location[0] <= width
+            and 0 <= finding.location[1] <= height
+        ):
+            location_marker = {
+                "finding": index,
+                "x": finding.location[0],
+                "y": finding.location[1],
+                "severity": finding.severity,
+            }
+            if data.source == "pdf":
+                location_marker["page_number"] = page_number
+            locations.append(location_marker)
         issue = finding.issue_id or ""
         kind, _, number = issue.partition("-")
         if not number.isdigit():
@@ -77,16 +108,57 @@ def image_overlay(data, findings):
                 or prediction.confidence is None
                 or prediction.confidence < REVIEW_CONFIDENCE
             )
-            markers.append({"finding": index, "bbox": prediction.bbox, "kind": "dimension", "low": low})
+            marker = {
+                "finding": index,
+                "bbox": prediction.bbox,
+                "kind": "dimension",
+                "low": low,
+            }
+            if data.source == "pdf":
+                marker["page_number"] = prediction.page_number
+            markers.append(marker)
         elif kind == "AI002" and 0 <= position < len(data.symbol_predictions):
             markers.append({"finding": index, "bbox": data.symbol_predictions[position]["bbox"],
                             "kind": "symbol", "low": False})
     geometry = data.image_geometry or {}
     return {
-        "width": data.image_size[0] if data.image_size else None,
-        "height": data.image_size[1] if data.image_size else None,
+        "width": (
+            data.page_sizes[0][0]
+            if data.source == "pdf" and data.page_sizes
+            else data.image_size[0] if data.image_size else None
+        ),
+        "height": (
+            data.page_sizes[0][1]
+            if data.source == "pdf" and data.page_sizes
+            else data.image_size[1] if data.image_size else None
+        ),
         "markers": [m for m in markers if m["bbox"]],
-        "ocr_text": [{"text": t.text, "confidence": t.confidence} for t in data.texts],
+        "locations": locations,
+        "highlight_paths": [
+            {
+                "finding": index,
+                "code": finding.code,
+                "severity": finding.severity,
+                "paths": finding.highlight_geometry,
+                **(
+                    {"page_number": finding.page_number}
+                    if data.source == "pdf" else {}
+                ),
+            }
+            for index, finding in enumerate(findings)
+            if finding.highlight_geometry
+        ],
+        "ocr_text": [
+            {
+                "text": t.text,
+                "confidence": t.confidence,
+                "page_number": t.page_number,
+            }
+            for t in data.texts
+        ],
+        "datum_references": [
+            reference.to_dict() for reference in data.datum_references
+        ],
         "dimensions": [{
             "value": d.value,
             "value_text": d.value_text,
@@ -97,6 +169,8 @@ def image_overlay(data, findings):
             "tolerance": d.tolerance,
             "tolerance_upper": d.tolerance_upper,
             "tolerance_lower": d.tolerance_lower,
+            "quantity": d.quantity,
+            "page_number": d.page_number,
             "needs_review": d.needs_review,
             "review_required": (
                 d.needs_review
@@ -106,6 +180,11 @@ def image_overlay(data, findings):
         } for d in data.dimension_predictions],
         "geometry": {k: len(geometry.get(k, [])) for k in
                      ("lines", "circles", "arcs", "polygons", "slots", "symmetry_candidates")} if geometry else {},
+        "page_count": data.page_count,
+        "page_sizes": [
+            {"page_number": index + 1, "width": size[0], "height": size[1]}
+            for index, size in enumerate(data.page_sizes)
+        ],
     }
 
 
@@ -199,9 +278,13 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         status, message = validation_of(data)
         cache_path(run_id).write_text(json.dumps({
             "preview": build_preview(data, findings),
-            "image": image_overlay(data, findings) if data.source == "image" else None,
+            "image": image_overlay(data, findings)
+            if data.source in ("image", "pdf") else None,
             "title_block": data.title_block, "units": data.units, "source_type": data.source,
             "image_kind": data.image_kind,
+            "datum_references": [
+                reference.to_dict() for reference in data.datum_references
+            ],
             "n_refs": n_refs, "notes": data.notes,
             "history_matches": data.history_matches,
             "validation": {"status": status, "message": message},
@@ -237,6 +320,36 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                 "created": run["created"], "signoff": run["signoff"],
                 "signed_at": run["signed_at"], "image_kind": run["image_kind"],
                 "findings": run["findings"], "counts": counts(run["findings"]), **extra}
+
+    @app.get("/api/runs/{run_id}/pages/{page_number}.png")
+    def pdf_page_preview(run_id: int, page_number: int):
+        """Render one bounded-size PDF page for page-aware finding navigation."""
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found")
+        info_path = cache_path(run_id)
+        info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
+        if info.get("source_type") != "pdf":
+            raise HTTPException(409, "Page previews are available only for PDF runs.")
+        if page_number < 1:
+            raise HTTPException(404, "PDF page numbers start at 1.")
+        source = run.get("source")
+        if not source or not os.path.isfile(source):
+            raise HTTPException(410, "The source PDF for this run is no longer available.")
+        import pymupdf
+        from .pdf_input import render_pdf_page
+
+        doc = pymupdf.open(source)
+        try:
+            if page_number > doc.page_count:
+                raise HTTPException(404, "PDF page not found.")
+            pixmap, _ = render_pdf_page(
+                doc[page_number - 1], dpi=110, max_side=1600
+            )
+            content = pixmap.tobytes("png")
+        finally:
+            doc.close()
+        return Response(content=content, media_type="image/png")
 
     @app.delete("/api/runs/{run_id}")
     def delete_run(run_id: int):
@@ -300,6 +413,9 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             "image": image_overlay(data, findings),
             "title_block": data.title_block, "units": data.units, "source_type": data.source,
             "image_kind": data.image_kind, "n_refs": n_refs, "notes": data.notes,
+            "datum_references": [
+                reference.to_dict() for reference in data.datum_references
+            ],
             "validation": {"status": status, "message": message},
             "check_outcomes": check_outcomes,
         }), encoding="utf-8")
@@ -378,6 +494,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                         updated_finding["status"],
                         updated_finding["note"],
                         finding_id=updated_finding["finding_id"],
+                        page_number=updated_finding.get("page_number"),
                     ),
                 )
 
@@ -452,6 +569,8 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             shutil.copyfileobj(file.file, handle)
         try:
             HistoryDB(hist_path).add(drawing_id.strip(), category, extract(handle.name, cfg["outline_layers"]), cfg=cfg,)
+        except ApprovedDrawingExists as exc:
+            raise HTTPException(409, str(exc))
         except Exception as exc:
             raise HTTPException(400, f"Could not read DXF: {exc}")
         finally:

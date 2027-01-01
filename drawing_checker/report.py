@@ -1,5 +1,5 @@
 """Render HTML reports and drawing previews for checker results."""
-import html, json
+import html, json, math
 from pathlib import Path
 import ezdxf
 from ezdxf import path as ezpath
@@ -7,6 +7,7 @@ from datetime import datetime
 from .ui import shell, esc
 from .ai.dimension_parser import REVIEW_CONFIDENCE
 from .ai.image_validator import classifier_fallback_notice
+from .geometry import attach_geometry_highlights
 
 COLORS = {"ERROR": "#d93025", "WARNING": "#e8a200", "SUGGESTION": "#1a73e8"}
 RESOLVED = ("accepted", "corrected", "not_applicable", "rejected")
@@ -40,7 +41,18 @@ def render_svg(dxf_path, findings, highlight=None, max_height="560px", standalon
             ins = e.dxf.insert
             h = e.dxf.get("height", None) or e.dxf.get("char_height", 2.5)
             xs.append(ins.x); ys.append(ins.y)
-            shapes.append(("text", (ins.x, ins.y), txt.replace("\n", " "), float(h)))
+            color = next(
+                (
+                    COLORS[finding.severity]
+                    for finding in findings
+                    if finding.location
+                    and math.dist(finding.location, (ins.x, ins.y)) <= 1e-6
+                ),
+                "#333",
+            )
+            shapes.append(
+                ("text", (ins.x, ins.y), txt.replace("\n", " "), float(h), color)
+            )
         elif t == "DIMENSION":
             try:
                 for v in e.virtual_entities():
@@ -80,19 +92,36 @@ def render_svg(dxf_path, findings, highlight=None, max_height="560px", standalon
         else:
             (x, y), txt, h = s[1], s[2], s[3]
             out.append(f'<text x="{fx(x):.2f}" y="{fy(y):.2f}" font-size="{h:.2f}" '
-                       f'fill="#333">{html.escape(txt)}</text>')
+                       f'fill="{s[4]}">{html.escape(txt)}</text>')
     for i, f in enumerate(findings, 1):
-        if not f.location:
+        if not f.location and not f.highlight_geometry:
             continue
         c = COLORS[f.severity]
         on = highlight is None or highlight == i - 1
         op = 1 if on else 0.25
         r = pad * (0.55 if highlight == i - 1 else 0.35)
         sw = 1.6 if highlight == i - 1 else 0.8
-        out.append(f'<g class="mk" id="m{i - 1}" opacity="{op}"><circle cx="{fx(f.location[0]):.2f}" cy="{fy(f.location[1]):.2f}" '
-                   f'r="{r:.2f}" fill="none" stroke="{c}" stroke-width="{sw}"/>'
-                   f'<text x="{fx(f.location[0]) + pad*0.4:.2f}" y="{fy(f.location[1]) - pad*0.4:.2f}" '
-                   f'font-size="{pad*0.4:.2f}" fill="{c}" font-weight="bold">#{i}</text></g>')
+        out.append(f'<g class="mk" id="m{i - 1}" opacity="{op}">')
+        for path_points in f.highlight_geometry or []:
+            if len(path_points) < 2:
+                continue
+            points = " ".join(
+                f"{fx(point[0]):.2f},{fy(point[1]):.2f}"
+                for point in path_points
+            )
+            out.append(
+                f'<polyline points="{points}" fill="none" stroke="{c}" '
+                f'stroke-width="{max(0.35, pad * 0.03):.2f}" '
+                'stroke-linecap="round" stroke-linejoin="round"/>'
+            )
+        if f.location:
+            out.append(
+                f'<circle cx="{fx(f.location[0]):.2f}" cy="{fy(f.location[1]):.2f}" '
+                f'r="{r:.2f}" fill="none" stroke="{c}" stroke-width="{sw}"/>'
+                f'<text x="{fx(f.location[0]) + pad*0.4:.2f}" y="{fy(f.location[1]) - pad*0.4:.2f}" '
+                f'font-size="{pad*0.4:.2f}" fill="{c}" font-weight="bold">#{i}</text>'
+            )
+        out.append("</g>")
     out.append("</svg>")
     return "".join(out)
 
@@ -164,6 +193,7 @@ recount();apply();
 def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
                check_outcomes=None, history_matches=None):
     """Build a report page from drawing data and findings."""
+    attach_geometry_highlights(data, findings)
     interactive = run_id is not None
     validation_status = "not_checked"
     if data.source == "image":
@@ -191,10 +221,25 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
             data.source == "image"
             and validation_status == "likely_drawing"
             and data.image_size
-            and (data.dimension_predictions or data.symbol_predictions)
+            and (
+                data.dimension_predictions
+                or data.symbol_predictions
+                or any(finding.highlight_geometry for finding in findings)
+            )
         ):
             width, height = data.image_size
             marks = []
+            for finding in findings:
+                for path_points in finding.highlight_geometry or []:
+                    points = " ".join(
+                        f"{point[0]:.2f},{point[1]:.2f}"
+                        for point in path_points
+                    )
+                    marks.append(
+                        f"<polyline points='{points}' fill='none' "
+                        f"stroke='{COLORS[finding.severity]}' "
+                        "stroke-width='3' stroke-linejoin='round'/>"
+                    )
             for prediction in data.dimension_predictions:
                 if not prediction.bbox:
                     continue
@@ -285,17 +330,58 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
                 parts.append(f"{prediction.tolerance_lower:g}")
             return " / ".join(parts) or "—"
 
-        dimension_rows = "".join(
-            "<tr>"
-            f"<td>{esc(d.raw_text)}</td><td>{esc(d.value_text or f'{d.value:g}')}</td>"
-            f"<td>{esc(display_tolerance(d))}</td><td>{esc(d.unit or 'unspecified')}</td>"
-            f"<td>{esc(d.dtype)}</td>"
-            f"<td>{esc(f'{d.confidence:.2f}' if d.confidence is not None else 'n/a')}</td>"
-            f"<td>{esc(', '.join(str(a['line_index'] + 1) for a in associations_by_dimension.get(i, [])) or 'none')}</td>"
-            f"<td>{'Manual review required' if d.needs_review or d.confidence is None or d.confidence < REVIEW_CONFIDENCE else 'Candidate - verify'}</td>"
-            "</tr>"
-            for i, d in enumerate(data.dimension_predictions)
-        ) or "<tr><td colspan='8'>No dimension-like values detected.</td></tr>"
+        dimension_rows_list = []
+        for i, d in enumerate(data.dimension_predictions):
+            associations = associations_by_dimension.get(i, [])
+            review_candidates = [
+                a for a in associations
+                if a.get("method") == "nearby_feature_review_candidate"
+            ]
+            supported_candidates = [
+                a for a in associations
+                if a.get("method") in (
+                    "direct_leader_feature",
+                    "dimension_extension_pair",
+                )
+            ]
+
+            candidate = (
+                supported_candidates[0] if supported_candidates
+                else review_candidates[0] if review_candidates
+                else None
+            )
+
+            feature_label = (
+                candidate.get("feature_type", "unknown")
+                if candidate else "Not established"
+            )
+            association_confidence = (
+                f"{candidate.get('confidence', 0.0):.3f}"
+                if candidate else "n/a"
+            )
+
+            if supported_candidates:
+                association_status = "Supported candidate - engineer verification"
+            elif review_candidates:
+                association_status = "Review only - unverified"
+            else:
+                association_status = "No association established"
+
+            dimension_rows_list.append(
+                "<tr>"
+                f"<td>{esc(d.raw_text)}</td><td>{esc(d.value_text or f'{d.value:g}')}</td>"
+                f"<td>{esc(str(d.quantity) if d.quantity is not None else '—')}</td>"
+                f"<td>{esc(display_tolerance(d))}</td><td>{esc(d.unit or 'unspecified')}</td>"
+                f"<td>{esc(d.dtype)}</td>"
+                f"<td>{esc(f'{d.confidence:.2f}' if d.confidence is not None else 'n/a')}</td>"
+                f"<td>{esc(feature_label)}</td><td>{esc(association_confidence)}</td>"
+                f"<td>{esc(association_status)}</td>"
+                f"<td>{'Manual OCR review required' if d.needs_review or d.confidence is None or d.confidence < REVIEW_CONFIDENCE else 'Candidate - verify'}</td>"
+                "</tr>"
+            )
+        dimension_rows = "".join(dimension_rows_list) or (
+            "<tr><td colspan='11'>No dimension-like values detected.</td></tr>"
+        )
         geometry = data.image_geometry
         geometry_summary = ""
         if geometry:
@@ -399,8 +485,8 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
             </details>
             <h3>Dimension candidates</h3>
             <div class="scroll-x"><table><thead><tr><th>Original OCR text</th><th>Nominal text</th>
-            <th>Tolerance</th><th>Unit</th><th>Type</th><th>OCR confidence</th><th>Nearby line</th>
-            <th>Review</th></tr></thead><tbody>{dimension_rows}</tbody></table></div>
+            <th>Quantity</th><th>Tolerance</th><th>Unit</th><th>Type</th><th>OCR confidence</th><th>Nearby feature candidate</th><th>Heuristic association score</th><th>Association status</th>
+            <th>OCR review</th></tr></thead><tbody>{dimension_rows}</tbody></table></div>
             <div class="hint">Green boxes indicate parsed candidates; red boxes indicate low OCR confidence.
             OCR confidence measures text recognition, not engineering correctness. Candidates are not approved measurements.</div>
             {geometry_summary}
@@ -462,6 +548,10 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
             f"<div class='hint'>Standard reference: {esc(f.standard_reference)}</div>"
             if f.standard_reference else ""
         )
+        page_ref = (
+            f"<div class='hint'>PDF page: {f.page_number}</div>"
+            if f.page_number is not None else ""
+        )
         seg = ""
         if interactive:
             btns = "".join(f"<button data-s='{s}' class='{'ro' if s == 'open' else ('on' if f.status == s else '')}' onclick=\"setStatus({i},'{s}')\">{lbl}</button>"
@@ -474,7 +564,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
             f"<header><span class='pill {SEV_CLASS[f.severity]}'>{f.severity}</span><span class='pill gray'>{esc(f.code)}</span>"
             f"<h4>{esc(f.title)}</h4><span class='pill gray stp'>{STATUS_LABEL[f.status]}</span></header>"
             f"<p>{esc(f.message)}</p><div class='hint'>Finding ID: <code>{esc(f.finding_id)}</code></div>"
-            f"{ev}{conf}{guidance}{standard_ref}{reviewer_note}{seg}</article>")
+            f"{page_ref}{ev}{conf}{guidance}{standard_ref}{reviewer_note}{seg}</article>")
     if dimension_group_open:
         cards.append("</section>")
     if not cards:
@@ -488,6 +578,31 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
     meta = (f"<dt>Category</dt><dd>{esc(category)}</dd><dt>Input</dt><dd>{SRC_LABEL.get(data.source, data.source)}</dd>"
             f"<dt>Units</dt><dd>{esc(data.units)}</dd><dt>Approved refs</dt><dd>{n_refs}</dd>"
             f"<dt>Generated</dt><dd>{datetime.now():%Y-%m-%d %H:%M}</dd>")
+    datum_rows = "".join(
+        "<tr>"
+        f"<td>{esc(reference.label)}</td>"
+        f"<td>{esc(reference.role.replace('_', ' '))}</td>"
+        f"<td>{esc(reference.modifier or '—')}</td>"
+        f"<td>{esc(reference.source)}</td>"
+        f"<td>{esc(reference.raw_text)}</td>"
+        f"<td>{esc(reference.relationship_status.replace('_', ' '))}</td>"
+        f"<td>{esc(reference.target_entity_handle or ', '.join(reference.target_candidates) or 'Not resolved')}"
+        f"{f' ({reference.target_entity_type})' if reference.target_entity_type else ''}</td>"
+        f"<td>{esc(reference.relationship_evidence or 'No explicit leader relationship found.')}</td>"
+        "<td>Engineer verification required</td>"
+        "</tr>"
+        for reference in data.datum_references
+    )
+    datum_section = (
+        "<div class='card'><h2>Datum references</h2>"
+        "<p>An explicit DXF LEADER can identify a target-entity candidate. "
+        "Every relationship remains subject to engineer verification.</p>"
+        "<div class='scroll-x'><table><thead><tr><th>Label</th><th>Role</th>"
+        "<th>Modifier</th><th>Source</th><th>Evidence text</th><th>Relationship</th>"
+        "<th>Target entity</th><th>Relationship evidence</th><th>Review status</th>"
+        f"</tr></thead><tbody>{datum_rows}</tbody></table></div></div>"
+        if datum_rows else ""
+    )
 
     if check_outcomes is None:
         outcome_section = (
@@ -604,6 +719,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
 {outcome_section}
 {history_section}
 {revision_section}
+{datum_section}
 <div class='layout'>
  <section class='card sticky'>
   <div class='pv-bar'><h2>Drawing preview</h2>
@@ -629,8 +745,18 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
 
 def build_preview(data, findings):
     """Preview payload for the React viewer: ``{'type': 'svg'|'image'|'none', 'content': str}``."""
+    attach_geometry_highlights(data, findings)
     if data.source in ("pdf", "image") and data.preview_png_b64:
-        return {"type": "image", "content": "data:image/png;base64," + data.preview_png_b64}
+        return {
+            "type": "image",
+            "content": "data:image/png;base64," + data.preview_png_b64,
+            "source": data.source,
+            "page_count": data.page_count,
+            "page_sizes": [
+                {"page_number": index + 1, "width": size[0], "height": size[1]}
+                for index, size in enumerate(data.page_sizes)
+            ],
+        }
     if data.source == "dxf" and data.dxf_path:
         return {"type": "svg", "content": render_svg(data.dxf_path, findings, max_height="none")}
     return {"type": "none", "content": ""}

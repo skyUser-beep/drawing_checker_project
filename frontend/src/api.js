@@ -35,6 +35,7 @@ export const api = {
   runs: () => request("/api/runs"),
   acceptance: () => request("/api/metrics/acceptance"),
   reportUrl: (id) => `/api/runs/${id}/report.pdf`,
+  pdfPageUrl: (id, page) => `/api/runs/${id}/pages/${page}.png`,
   confirmDrawing: (id, engineer) =>
     request(`/api/runs/${id}/confirm-drawing`, json("POST", { engineer })),
   run: (id) => request(`/api/runs/${id}`),

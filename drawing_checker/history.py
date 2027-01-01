@@ -7,6 +7,15 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+
+class ApprovedDrawingExists(ValueError):
+    """Raised when an import would replace an approved history record."""
+
+
+class RevisionAlreadyExists(ValueError):
+    """Raised when a revision label already stores different drawing features."""
+
+
 # Specifications a similar approved drawing may state (flag name -> regex over the drawing text).
 # The first three reuse the regexes in config/standards.yaml; deburr is defined here.
 _DEBURR = r"DEBURR|BREAK\s+(?:ALL\s+)?(?:SHARP\s+)?EDGES?|REMOVE\s+BURRS?"
@@ -84,47 +93,6 @@ def _spec_flags(data, cfg=None):
         name: bool(re.search(rx, text, re.IGNORECASE))
         for name, rx in patterns.items()
     }
-
-def _circle_layout(data):
-    """Return normalized pairwise circle-center distances for similarity ranking."""
-    circles = getattr(data, "circles", []) or []
-    bbox = getattr(data, "bbox", None)
-
-    if not bbox or len(circles) < 2:
-        return None
-
-    try:
-        xmin, ymin, xmax, ymax = map(float, bbox)
-        diagonal = ((xmax - xmin) ** 2 + (ymax - ymin) ** 2) ** 0.5
-
-        if not diagonal or not all(
-            math.isfinite(v) for v in (xmin, ymin, xmax, ymax, diagonal)
-        ):
-            return None
-
-        centers = []
-        for circle in circles:
-            center = getattr(circle, "center", None)
-            if not center or len(center) < 2:
-                continue
-
-            x, y = float(center[0]), float(center[1])
-            if math.isfinite(x) and math.isfinite(y):
-                centers.append((x, y))
-
-        if len(centers) < 2:
-            return None
-
-        distances = []
-        for i, (x1, y1) in enumerate(centers):
-            for x2, y2 in centers[i + 1:]:
-                distance = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
-                distances.append(round(distance / diagonal, 5))
-
-        return sorted(distances)
-
-    except (TypeError, ValueError, IndexError, OverflowError):
-        return None
 
 def _dimension_patterns(data):
     """Extract a compact summary of drawing dimensions."""
@@ -386,16 +354,61 @@ class HistoryDB:
             self.con.close()
 
     def add(self, drawing_id, category, data, approved=True, cfg=None):
-        """Insert or replace a drawing's extracted features in the database."""
-        self.con.execute("INSERT OR REPLACE INTO drawings VALUES(?,?,?,?)",
-                         (drawing_id, category, int(approved), json.dumps(_features(data, cfg))))
-        self.con.commit()
+        """Insert a drawing record without silently replacing approved history."""
+        features = json.dumps(_features(data, cfg))
+        try:
+            self.con.execute("BEGIN IMMEDIATE")
+            existing = self.con.execute(
+                "SELECT approved FROM drawings WHERE id=?",
+                (drawing_id,),
+            ).fetchone()
+            if existing and bool(existing[0]):
+                raise ApprovedDrawingExists(
+                    f"Approved drawing '{drawing_id}' already exists."
+                )
+            if existing:
+                self.con.execute(
+                    "UPDATE drawings SET category=?, approved=?, features=? WHERE id=?",
+                    (category, int(approved), features, drawing_id),
+                )
+            else:
+                self.con.execute(
+                    "INSERT INTO drawings(id, category, approved, features) VALUES(?,?,?,?)",
+                    (drawing_id, category, int(approved), features),
+                )
+            self.con.commit()
+        except Exception:
+            if self.con.in_transaction:
+                self.con.rollback()
+            raise
 
     def save_revision(self, drawing_id, revision, features):
-        """Store the comparable features of one revision of a drawing."""
-        self.con.execute("INSERT OR REPLACE INTO revisions(drawing_id, revision, features) VALUES(?,?,?)",
-                         (drawing_id, revision, json.dumps(features)))
-        self.con.commit()
+        """Store one immutable revision; repeated identical imports are idempotent."""
+        encoded = json.dumps(features)
+        try:
+            self.con.execute("BEGIN IMMEDIATE")
+            existing = self.con.execute(
+                "SELECT features FROM revisions WHERE drawing_id=? AND revision=?",
+                (drawing_id, revision),
+            ).fetchone()
+            if existing:
+                if json.loads(existing[0]) == features:
+                    self.con.commit()
+                    return False
+                raise RevisionAlreadyExists(
+                    f"Revision '{revision}' for drawing '{drawing_id}' already exists "
+                    "with different features; existing history was preserved."
+                )
+            self.con.execute(
+                "INSERT INTO revisions(drawing_id, revision, features) VALUES(?,?,?)",
+                (drawing_id, revision, encoded),
+            )
+            self.con.commit()
+            return True
+        except Exception:
+            if self.con.in_transaction:
+                self.con.rollback()
+            raise
 
     def latest_revision(self, drawing_id):
         """Return (revision, features) of the most recently saved revision, or None."""

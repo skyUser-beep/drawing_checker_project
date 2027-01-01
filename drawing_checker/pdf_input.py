@@ -2,6 +2,7 @@
 import base64, io
 import os
 from .models import DrawingData, TextInfo
+from .datum_references import extract_datum_references
 from .extractor import parse_title_block
 from .ai.dimension_parser import infer_drawing_unit, parse_dimensions
 from .ai.dimension_association import associate_dimensions
@@ -30,30 +31,46 @@ def _tesseract():
         raise OCRUnavailable(str(exc)) from exc
 
 
-def _ocr_image(img):
+def _ocr_image(img, coordinate_scale=1.0, page_number=None):
     """OCR a PDF page image and convert text positions to PDF-style coordinates."""
     try:
         text_lines = recognize_text(img)
     except RuntimeError as exc:
         raise OCRUnavailable(str(exc)) from exc
-    height = img.height
-    # PDF coordinates rise from the bottom of the page, while OCR boxes rise
-    # from the top of the bitmap; flip Y for consistent downstream positions.
     return [
         TextInfo(
             text=line.text,
-            pos=(line.pos[0], height - line.pos[1]),
+            pos=(
+                line.pos[0] * coordinate_scale,
+                line.pos[1] * coordinate_scale,
+            ),
             confidence=line.confidence,
             raw_text=line.raw_text,
             bbox=(
-                line.bbox[0],
-                height - line.bbox[3],
-                line.bbox[2],
-                height - line.bbox[1],
+                line.bbox[0] * coordinate_scale,
+                line.bbox[1] * coordinate_scale,
+                line.bbox[2] * coordinate_scale,
+                line.bbox[3] * coordinate_scale,
             ) if line.bbox else None,
+            page_number=page_number,
         )
         for line in text_lines
     ]
+
+
+def render_pdf_page(page, dpi=110, max_side=1600):
+    """Render a page with bounded pixels and return its pixmap and pixel/point scale."""
+    import pymupdf
+
+    width, height = float(page.rect.width), float(page.rect.height)
+    if width <= 0 or height <= 0:
+        raise ValueError("PDF page has invalid dimensions.")
+    scale = min(float(dpi) / 72.0, float(max_side) / max(width, height))
+    pixmap = page.get_pixmap(
+        matrix=pymupdf.Matrix(scale, scale),
+        alpha=False,
+    )
+    return pixmap, scale
 
 
 def _b64_png(img, max_side=1600):
@@ -168,6 +185,9 @@ def extract_image(path, image_kind="drawing", confirmed_by=None) -> DrawingData:
     data.dimension_predictions = parse_dimensions(
         data.texts, data.units if data.units != "unitless" else None
     )
+    data.datum_references.extend(
+        extract_datum_references(data.texts, source="image_ocr")
+    )
     data.dimension_associations = associate_dimensions(
         data.dimension_predictions,
         data.image_geometry.get("lines", []),
@@ -191,6 +211,7 @@ def extract_pdf(path, ocr=True) -> DrawingData:
 
     data = DrawingData(path=path, source="pdf")
     doc = pymupdf.open(path)
+    data.page_count = doc.page_count
     used_ocr = False
     geometry_keys = (
         "lines", "circles", "arcs", "polygons", "rectangles",
@@ -200,63 +221,95 @@ def extract_pdf(path, ocr=True) -> DrawingData:
     combined_geometry["view_regions"] = []
     page_geometry = []
 
-    for pno, page in enumerate(doc):
-        got = False
-        for block in page.get_text("blocks"):
-            txt = (block[4] or "").strip()
-            if txt:
-                got = True
-                data.texts.append(
-                    TextInfo(txt, (block[0], page.rect.height - block[1]))
-                )
-
-        # Render each page for geometry analysis, including pages with text layers.
-        try:
-            geometry_pix = page.get_pixmap(dpi=180)
-            page_image = Image.open(
-                io.BytesIO(geometry_pix.tobytes("png"))
-            ).convert("RGB")
-
-            page_result = analyze_image(page_image)
-            from .ai.view_detector import detect_view_regions
-
-            regions = detect_view_regions(page_result, page_image.size)
-            for region in regions:
-                region["page_number"] = pno + 1
-                combined_geometry["view_regions"].append(region)
-
-            for key in geometry_keys:
-                combined_geometry[key].extend(page_result.get(key, []))
-
-            page_geometry.append({
-                "page_number": pno + 1,
-                "image_size": list(page_image.size),
-                "view_regions": regions,
-            })
-            page_image.close()
-        except GeometryUnavailable as exc:
-            data.notes.append(
-                f"PDF page {pno + 1}: geometry analysis unavailable: {exc}"
+    try:
+        for pno, page in enumerate(doc):
+            page_number = pno + 1
+            page_rect = page.rect
+            data.page_sizes.append(
+                (float(page_rect.width), float(page_rect.height))
             )
+            got = False
+            for block in page.get_text("blocks"):
+                txt = (block[4] or "").strip()
+                if txt:
+                    got = True
+                    rect = pymupdf.Rect(block[:4]) * page.rotation_matrix
+                    data.texts.append(
+                        TextInfo(
+                            txt,
+                            (float(rect.x0), float(rect.y0)),
+                            bbox=(
+                                float(rect.x0), float(rect.y0),
+                                float(rect.x1), float(rect.y1),
+                            ),
+                            page_number=page_number,
+                        )
+                    )
 
-        if not got and ocr:
             try:
-                pix = page.get_pixmap(dpi=250)
-                data.texts.extend(
-                    _ocr_image(Image.open(io.BytesIO(pix.tobytes("png"))))
+                geometry_pix, geometry_scale = render_pdf_page(
+                    page, dpi=180, max_side=2400
                 )
-                used_ocr = True
-            except OCRUnavailable:
+                page_image = Image.open(
+                    io.BytesIO(geometry_pix.tobytes("png"))
+                ).convert("RGB")
+                try:
+                    page_result = analyze_image(page_image)
+                    from .ai.view_detector import detect_view_regions
+                    regions = detect_view_regions(page_result, page_image.size)
+                    for region in regions:
+                        region["page_number"] = page_number
+                    combined_geometry["view_regions"].extend(regions)
+                    for key in geometry_keys:
+                        combined_geometry[key].extend(page_result.get(key, []))
+                    page_geometry.append({
+                        "page_number": page_number,
+                        "image_size": list(page_image.size),
+                        "scale": geometry_scale,
+                        "view_regions": regions,
+                    })
+                finally:
+                    page_image.close()
+            except GeometryUnavailable as exc:
                 data.notes.append(
-                    f"Scanned PDF page {pno + 1} without a text layer; " + OCR_HELP
+                    f"PDF page {page_number}: geometry analysis unavailable: {exc}"
                 )
 
-        if pno == 0:
-            data.preview_png_b64 = base64.b64encode(
-                page.get_pixmap(dpi=110).tobytes("png")
-            ).decode()
+            if not got and ocr:
+                try:
+                    ocr_pixmap, ocr_scale = render_pdf_page(
+                        page, dpi=250, max_side=3200
+                    )
+                    with Image.open(
+                        io.BytesIO(ocr_pixmap.tobytes("png"))
+                    ) as ocr_image:
+                        data.texts.extend(
+                            _ocr_image(
+                                ocr_image,
+                                coordinate_scale=1.0 / ocr_scale,
+                                page_number=page_number,
+                            )
+                        )
+                    used_ocr = True
+                except OCRUnavailable:
+                    data.notes.append(
+                        f"Scanned PDF page {page_number} without a text layer; "
+                        + OCR_HELP
+                    )
 
-    doc.close()
+            if pno == 0:
+                preview_pixmap, _ = render_pdf_page(
+                    page, dpi=110, max_side=1600
+                )
+                data.preview_png_b64 = base64.b64encode(
+                    preview_pixmap.tobytes("png")
+                ).decode()
+                data.preview_size = (
+                    preview_pixmap.width,
+                    preview_pixmap.height,
+                )
+    finally:
+        doc.close()
 
     if page_geometry:
         combined_geometry["pages"] = page_geometry
@@ -276,6 +329,12 @@ def extract_pdf(path, ocr=True) -> DrawingData:
     data.title_block = parse_title_block(data.texts)
     data.dimension_predictions = parse_dimensions(
         data.texts, infer_drawing_unit(data.texts, data.title_block)
+    )
+    data.datum_references.extend(
+        extract_datum_references(
+            data.texts,
+            source="pdf_ocr" if used_ocr else "pdf_text",
+        )
     )
     data.notes.append(
         "PDF input: geometric hole/dimension checks are skipped. Use DXF for full checks."

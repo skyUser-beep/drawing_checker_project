@@ -24,7 +24,7 @@ The app's “AI” capabilities are optional local models that must be trained a
 |---|---|
 | `.dxf` | CAD entity, dimension, text, and geometry extraction; configured rules and geometry checks |
 | `.dwg` | Converted to DXF by ODA File Converter, then processed as DXF |
-| `.pdf` | Text-layer extraction and first-page preview; OCR on pages without extractable text when Tesseract is available |
+| `.pdf` | Page-aware text extraction and preview; OCR on pages without extractable text when Tesseract is available |
 | `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.bmp` | Image screening, OCR and pixel-based geometry candidates; no CAD-scale geometry validation |
 
 Part categories are `bracket`, `plate`, `shaft`, `gear`, `frame`, and `default` (shown as General in the interfaces). Category requirements are in `config/standards.yaml`.
@@ -33,7 +33,7 @@ Part categories are `bracket`, `plate`, `shaft`, `gear`, `frame`, and `default` 
 
 ### Extraction by format
 
-DXF extraction reads supported CAD entities, dimensions, text, title-block attributes, units, and configured outline geometry. DWG is converted to DXF before using that path. PDF input extracts text from its pages, renders the first page for preview, and attempts OCR on a page when it has no text layer. PDF processing does not recover CAD geometry.
+DXF extraction reads supported CAD entities, dimensions, text, title-block attributes, units, and configured outline geometry. DWG is converted to DXF before using that path. PDF input extracts text from every page and stores page-local coordinates in top-left PDF points, applying page rotation. The first page is included in the run payload; other pages are rendered on demand at a bounded preview size. OCR coordinates are scaled back to page points. PDF processing does not recover calibrated CAD geometry.
 
 Raster processing prepares the image for OCR, combines configurable Tesseract passes, retains text locations and OCR confidence, parses dimension-like text, and uses OpenCV to produce lines, circles, contours, and relationship candidates in pixel coordinates. Text-to-line links are proximity candidates; weak or ambiguous matches remain flagged for manual review.
 
@@ -64,9 +64,11 @@ These are pattern- and extraction-based checks. A text match does not establish 
 
 ### Dimension completeness checks
 
-The DXF-only dimension checks use D001–D006. D001 looks for overall X/Y size coverage; D002 suggests review only for outline arcs joined to straight outline geometry; D003 reviews substantial angled outline edges not otherwise located or annotated; D004 checks displayed linear chains against an overall value and accounts for explicit tolerances; D005 compares quantity callouts with same-diameter circles; and D006 suggests review when a circle center is not located by linear/aligned/ordinate definition points. Circular features are not proven to be holes from geometry alone, so uncertain cases remain suggestions or warnings for engineer review. G001 remains the only per-circle missing-diameter finding.
+The DXF-only dimension checks use D001–D006. D001 looks for overall X/Y size coverage; D002 suggests review only for outline arcs joined to straight outline geometry; D003 reviews substantial angled outline edges not otherwise located or annotated; D004 checks displayed linear chains against an overall value and accounts for explicit tolerances; D005 compares quantity callouts with same-diameter circles; and D006 suggests review when a hole centre has no horizontal/vertical dimension endpoint matching its corresponding coordinate. Shared datum/projected-coordinate dimensions are considered as evidence, but the result remains a review suggestion because coordinate alignment alone cannot prove design intent. Circular features are not proven to be holes from geometry alone, so uncertain cases remain suggestions or warnings for engineer review. G001 remains the only per-circle missing-diameter finding.
 
 Optional `phase1_checks` booleans in `config/standards.yaml` control these checks without changing old configuration files. Omitted values default to enabled. Use `match_tolerance` and `angle_tolerance_degrees` for the existing drawing-unit and angular matching thresholds.
+
+DXF datum-reference extraction also records an explicit `LEADER` association to a `TOLERANCE` entity when present. Its arrow point is matched only against supported extracted geometry; the report exposes the leader, target handle, relationship evidence, and ambiguous/unresolved status. These are review candidates, not confirmed datum-to-feature constraints. OCR/text-only datum references remain unlinked, and every candidate requires engineer verification.
 
 ### CAD geometry checks
 
@@ -143,6 +145,10 @@ Raster screening and parsing can also emit `IMG001` (screening/manual review war
 
 The edge factor is a configured heuristic against the extracted drawing bounding box, not a standards certification.
 
+Tolerance comparison precedence is the most-specific matching decimal-place tier, then one unambiguous numeric general tolerance, then one configured standard/class table. Competing broad general statements or conflicting values for the same decimal tier produce T005 and are not used to infer T004. A custom standard can be added under `general_tolerance_standards` with a regex whose first capture group is its class and a `table_key` referencing a table with `ranges` and one value list per class. Configure and verify the table against the organization's controlled standard; the checker does not certify standards compliance. Existing configurations without `general_tolerance_standards` retain the ISO 2768-1 fallback.
+
+Datum labels and feature-control-frame references are exported as explicit text candidates with source evidence. Their relation to a physical feature remains unverified unless an engineer confirms it.
+
 ## OCR and optional local models
 
 Tesseract OCR is run locally. The default OCR strategy combines multiple preprocessing/segmentation passes; `fast` selects a single pass. OCR output includes confidence and location data, and dimension parsing returns candidates for review.
@@ -213,7 +219,7 @@ History comparison applies to DXF-derived data only. It stores a feature summary
 
 HTML, PDF, and web review reports show each retrieved reference with a heuristic 0–100 ranking score and the size, circular-layout, and dimension-pattern difference signals. The score is a rank aid, not a probability, confidence value, or approval decision; missing signals are shown as not compared.
 
-Once enough references are available, the checker can suggest `H001` when a hole diameter does not occur in the similar references, or `H002` when the material differs. These are suggestions only: history comparison never replaces values or auto-corrects a drawing.
+Once enough references are available, the checker can suggest `H001` when a hole diameter does not occur in the similar references, or `H002` when the material differs. These are suggestions only: history comparison never replaces values or auto-corrects a drawing. Saved revision labels are immutable: repeating the same revision with identical features is idempotent, while different features for an existing label are rejected without replacing the stored record.
 
 Add a reviewed DXF-derived drawing to the history database from the CLI:
 
@@ -221,13 +227,13 @@ Add a reviewed DXF-derived drawing to the history database from the CLI:
 python -m drawing_checker add-approved C:\drawings\BRK-001.dxf --id BRK-001 --category bracket --db data\history.db
 ```
 
-The web history library accepts DXF files and supports listing and removing reference entries. Only drawings that have actually been approved should be added.
+The web history library accepts DXF files and supports listing and removing reference entries. Only drawings that have actually been approved should be added. An existing approved drawing ID cannot be silently replaced by a later import; the API returns a conflict and preserves the stored record.
 
 ## Review, reports, and sign-off
 
 The web application stores runs, findings, decisions, and sign-off records in SQLite under `data/` by default. Findings can be accepted, rejected, marked corrected with a note, marked not applicable, or reopened. A not-applicable decision can be remembered for matching findings on a later run of the same drawing.
 
-The web report shows a drawing preview, finding locations where available, severity/status counts, extracted title-block values, OCR text, dimension candidates, and image geometry candidates. HTML/PDF reports identify each finding by its stable ID and summarize revision comparison findings. The web PDF also includes recorded reviewer decisions, reviewer names, and notes. The desktop app provides a preview, finding table, status actions, HTML report export, approved-history insertion, and sign-off.
+The web report shows a drawing preview, finding locations where available, severity/status counts, extracted title-block values, OCR text, dimension candidates, and image geometry candidates. PDF finding cards retain their one-based source page; selecting one switches the preview to that page and filters overlays to it. Findings without source coordinates remain explicitly unlocated. HTML/PDF reports identify each finding by its stable ID and include PDF page labels when available; the report image remains a first-page preview. The web PDF also includes recorded reviewer decisions, reviewer names, and notes. The desktop app provides a preview, finding table, status actions, HTML report export, approved-history insertion, and sign-off.
 
 Sign-off requires an engineer name and a review decision for every finding (no findings left open). The web and desktop workflows also require confirmed image validation for raster sign-off. The React interface supports a named manual confirmation for an uncertain 2D image; the CAD-inspection workflow is separate and cannot use 2D sign-off. Final approval remains a human engineering responsibility.
 
@@ -436,7 +442,7 @@ drawing_checker_project/
 - ISO 2768 linear tolerance comparisons are made only when drawing units are explicitly identified as millimetres. New history features retain units; legacy records without unit metadata remain stored but are excluded from comparisons that require a known unit system.
 - The four-image benchmark is small and hand-labelled; it does not establish performance on other drawings.
 - No trained image classifier or symbol-detector weights are included. Training requires representative local data and independent evaluation.
-- G017's image-text overlap helper is not connected to the active geometry-check path.
+- PDF page navigation and page-local text/annotation highlighting are supported where extraction established a source location. Raster PDF geometry remains an uncalibrated candidate and exact geometry highlighting is unavailable when no trustworthy source location exists. No provenance-backed real engineering PDF samples with known ground truth are bundled; current multi-page PDF tests are synthetic technical fixtures and do not establish OCR or engineering-detection accuracy.
 - The repository includes pytest tests under `tests/`; run them with `pytest -q`.
 - The Dockerfile references `requirements-full.txt`, which is absent from the project tree; the container build is therefore not verified.
 

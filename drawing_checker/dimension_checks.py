@@ -459,8 +459,10 @@ def check_hole_quantities(data, cfg):
 def check_hole_positions(data, cfg):
     """D006: conservatively check whether hole centres have X and Y location dimensions.
 
-    Only horizontal/vertical linear dimensions with an endpoint matching
-    the hole centre are accepted as location evidence.
+    Only horizontal/vertical linear dimensions with an endpoint matching the
+    corresponding hole-centre coordinate are accepted as location evidence.
+    The other coordinate need not match because a dimension can reference a
+    shared datum or projected coordinate line.
 
     Pattern notes are not treated as automatic proof because their scope
     and relationship to individual holes cannot currently be established.
@@ -485,21 +487,16 @@ def check_hole_positions(data, cfg):
             angle = float(dim.angle) % 180.0
             endpoints = dim.key_points[1:3]
 
-            # A dimension endpoint must coincide with the hole centre,
-            # not merely share one coordinate with an unrelated feature.
-            endpoint_matches = any(
-                abs(circle.center[0] - point[0]) <= tol
-                and abs(circle.center[1] - point[1]) <= tol
-                for point in endpoints
-            )
-
-            if not endpoint_matches:
-                continue
-
             if min(angle, 180.0 - angle) <= 1.0:
-                x_ok = True
+                x_ok = x_ok or any(
+                    abs(circle.center[0] - point[0]) <= tol
+                    for point in endpoints
+                )
             elif abs(angle - 90.0) <= 1.0:
-                y_ok = True
+                y_ok = y_ok or any(
+                    abs(circle.center[1] - point[1]) <= tol
+                    for point in endpoints
+                )
 
             if x_ok and y_ok:
                 break
