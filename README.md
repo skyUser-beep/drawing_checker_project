@@ -16,8 +16,6 @@ The application is an aid to engineering review, not a design authority. Finding
 - Provides a PySide6 desktop interface, a FastAPI web application, and a command-line interface.
 - Stores web review runs and approved drawing features in local SQLite databases.
 
-The app's “AI” capabilities are optional local models that must be trained and supplied by the user. Without an image-classifier checkpoint, image screening uses heuristic evidence from OCR text and detected geometry; it is not a trained model.
-
 ## Supported inputs and categories
 
 | Input | Processing |
@@ -64,9 +62,15 @@ These are pattern- and extraction-based checks. A text match does not establish 
 
 ### Dimension completeness checks
 
-The application performs DXF-only dimension checks (D001–D006) to identify potentially missing overall dimensions, unannotated geometry, inconsistent dimension chains, quantity mismatches, and hole-centre dimension issues. G001 checks for circles without linked diameter or radius dimensions.
+The application performs DXF-only dimension checks (D001–D006) to identify potentially missing overall dimensions, unannotated geometry, inconsistent dimension chains, quantity mismatches, and hole-centre dimension issues.
 
 All findings are suggestions for engineer review and do not establish design intent.
+
+### CAD geometry checks
+
+The application performs DXF-based geometry validation to identify duplicate entities, invalid geometry, overlapping elements, outline connectivity issues, and unusual polyline structures.
+
+These findings are review suggestions and must be verified by an engineer.
 
 ### Finding severity and other finding codes
 
