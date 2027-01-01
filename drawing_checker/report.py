@@ -322,6 +322,16 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
                 association["dimension_index"], []
             ).append(association)
 
+        def display_callout_context(prediction):
+            raw = (prediction.raw_text or "").upper()
+            if "CSK" in raw or "COUNTERSINK" in raw or "COUNTER SINK" in raw:
+                return "Countersink (text callout)"
+            if "CBORE" in raw or "COUNTER BORE" in raw:
+                return "Counterbore (text callout)"
+            if "SFACE" in raw or "SPOTFACE" in raw:
+                return "Spotface (text callout)"
+            return "—"
+
         def display_tolerance(prediction):
             parts = []
             if prediction.tolerance_upper is not None:
@@ -340,7 +350,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
             supported_candidates = [
                 a for a in associations
                 if a.get("method") in (
-                    "direct_leader_feature",
+                    "text_leader_to_feature",
                     "dimension_extension_pair",
                 )
             ]
@@ -372,7 +382,7 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
                 f"<td>{esc(d.raw_text)}</td><td>{esc(d.value_text or f'{d.value:g}')}</td>"
                 f"<td>{esc(str(d.quantity) if d.quantity is not None else '—')}</td>"
                 f"<td>{esc(display_tolerance(d))}</td><td>{esc(d.unit or 'unspecified')}</td>"
-                f"<td>{esc(d.dtype)}</td>"
+                f"<td>{esc(d.dtype)}; {esc(display_callout_context(d))}</td>"
                 f"<td>{esc(f'{d.confidence:.2f}' if d.confidence is not None else 'n/a')}</td>"
                 f"<td>{esc(feature_label)}</td><td>{esc(association_confidence)}</td>"
                 f"<td>{esc(association_status)}</td>"

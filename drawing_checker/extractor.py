@@ -17,7 +17,32 @@ from .models import (
 )
 from .datum_references import extract_datum_references, parse_tolerance_frame
 
-INSUNITS = {0: "unitless", 1: "inch", 2: "foot", 4: "mm", 5: "cm", 6: "m"}
+INSUNITS = {
+    0: "unitless",
+    1: "inch",
+    2: "foot",
+    3: "mile",
+    4: "mm",
+    5: "cm",
+    6: "m",
+    7: "km",
+    8: "microinch",
+    9: "mil",
+    10: "yard",
+    11: "angstrom",
+    12: "nm",
+    13: "micron",
+    14: "dm",
+    15: "dam",
+    16: "hm",
+    17: "gm",
+    18: "au",
+    19: "lightyear",
+    20: "parsec",
+    21: "us_survey_foot",
+    22: "us_survey_inch",
+    23: "us_survey_yard",
+}
 DIMTYPES = {0: "linear", 1: "aligned", 2: "angular", 3: "diameter",
             4: "radius", 5: "angular", 6: "ordinate"}
 

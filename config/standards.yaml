@@ -116,6 +116,9 @@ history:
   size_similarity: 0.25       # bounding box within 25% = similar
   dimension_tolerance: 0.01
   dimension_agreement: 0.8
+  spec_agreement: 0.8
+  hole_agreement: 0.8
+  hole_diameter_tolerance: 0.01
 
 # Conservative circular-feature grouping. Results are suggestions, not errors.
 hole_intelligence:

@@ -69,10 +69,32 @@ def run_rules(data, cfg, category):
             out.append(Finding("ERROR", "R001", f"{field.replace('_', ' ').title()} not specified",
                                f"Title block field '{field}' is missing or empty."))
 
-    units = (tb.get("units") or data.units or "").lower()
-    if not any(u in units for u in cfg["allowed_units"]):
-        out.append(Finding("ERROR", "R002", "Units not specified",
-                           "Drawing units (mm/inch) are not clearly specified."))
+    units = (tb.get("units") or data.units or "").strip().lower()
+    unit_aliases = {
+        "millimeter": "mm",
+        "millimeters": "mm",
+        "millimetre": "mm",
+        "millimetres": "mm",
+        "inches": "inch",
+    }
+    units = unit_aliases.get(units, units)
+    allowed_units = {
+        str(unit).strip().lower()
+        for unit in cfg.get("allowed_units", [])
+        if str(unit).strip()
+    }
+
+    if not units or units == "unitless":
+        out.append(Finding(
+            "ERROR", "R002", "Units not specified",
+            "Drawing units are missing or marked as unitless."
+        ))
+    elif units not in allowed_units:
+        out.append(Finding(
+            "ERROR", "R002", "Units outside company standard",
+            f"Drawing units '{units}' are defined but are not in the approved list: "
+            f"{', '.join(sorted(allowed_units))}."
+        ))
 
     text = data.all_text
     has_general = bool(re.search(cfg["general_tolerance_regex"], text, re.I))

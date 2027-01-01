@@ -535,7 +535,13 @@ export default function Run() {
                         d.tolerance_upper == null ? null : `+${d.tolerance_upper}`,
                         d.tolerance_lower == null ? null : `${d.tolerance_lower}`,
                       ].filter(Boolean).join(" / ") || "—"}</td>
-                      <td>{d.unit || "unspecified"}</td><td>{d.type}</td>
+                      <td>{d.unit || "unspecified"}</td>
+                      <td>
+                        {d.type}
+                        {/\b(CSK|COUNTERSINK|COUNTER SINK)\b/i.test(d.raw || "") && " · Countersink callout"}
+                        {/\b(CBORE|COUNTER BORE)\b/i.test(d.raw || "") && " · Counterbore callout"}
+                        {/\b(SFACE|SPOTFACE)\b/i.test(d.raw || "") && " · Spotface callout"}
+                      </td>
                       <td>{d.confidence == null ? "n/a" : d.confidence.toFixed(2)}</td>
                       <td>{d.review_required ? "Manual review required" : "Candidate — verify"}</td>
                     </tr>

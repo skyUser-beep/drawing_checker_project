@@ -138,18 +138,49 @@ def _dimension_patterns(data):
     }
 
 def _dimension_similarity(current, reference):
-    """Return a conservative dimension-pattern difference score."""
+    """Return a conservative difference score, or None if data is invalid."""
 
-    if not current or not reference:
-        return 0.0
+    if not isinstance(current, dict) or not isinstance(reference, dict):
+        return None
 
-    current_types = current.get("dimension_types", {})
-    reference_types = reference.get("dimension_types", {})
+    current_types = current.get("dimension_types")
+    reference_types = reference.get("dimension_types")
+
+    if not isinstance(current_types, dict) or not isinstance(reference_types, dict):
+        return None
+
+    def valid_count(value):
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and value >= 0
+        )
+
+    if not all(valid_count(v) for v in current_types.values()):
+        return None
+
+    if not all(valid_count(v) for v in reference_types.values()):
+        return None
 
     type_names = set(current_types) | set(reference_types)
 
     if not type_names:
-        return 0.0
+        return None
+
+    current_count = current.get("dimension_count", 0)
+    reference_count = reference.get("dimension_count", 0)
+    current_tolerance = current.get("tolerance_count", 0)
+    reference_tolerance = reference.get("tolerance_count", 0)
+
+    counts = (
+        current_count,
+        reference_count,
+        current_tolerance,
+        reference_tolerance,
+    )
+    if not all(valid_count(value) for value in counts):
+        return None
 
     type_difference = sum(
         abs(current_types.get(name, 0) - reference_types.get(name, 0))
@@ -164,16 +195,9 @@ def _dimension_similarity(current, reference):
 
     type_score = type_difference / type_total
 
-    current_tolerance = current.get("tolerance_count", 0)
-    reference_tolerance = reference.get("tolerance_count", 0)
-
     tolerance_score = abs(
         current_tolerance - reference_tolerance
-    ) / max(
-        current.get("dimension_count", 0),
-        reference.get("dimension_count", 0),
-        1,
-    )
+    ) / max(current_count, reference_count, 1)
 
     return type_score + tolerance_score
 
@@ -516,11 +540,9 @@ class HistoryDB:
                 reference_dimensions,
             )
             
-            total_score = (
-                size_difference
-                + geometry_score
-                + dimension_score
-            )
+            total_score = size_difference + geometry_score
+            if dimension_score is not None:
+                total_score += dimension_score
 
             scored.append((
                 total_score,
@@ -534,8 +556,7 @@ class HistoryDB:
                     ),
                     "dimension_pattern_difference": (
                         round(dimension_score, 5)
-                        if current_dimensions is not None
-                        and reference_dimensions is not None else None
+                        if dimension_score is not None else None
                     ),
                 },
             ))
@@ -599,16 +620,88 @@ def compare_history(data, cfg, category, db):
     if len(refs) < hc["min_refs"]:
         return [], len(refs)
     out = []
-    ref_dias = [set(f["holes"]) for _, f in refs]
-    all_ref = set().union(*ref_dias)
+    valid_ref_dias = []
+
+    # Only references with at least one valid circular diameter count
+    # as evidence for H001. Missing or malformed legacy data is ignored.
+    for _, reference_features in refs:
+        raw_diameters = reference_features.get("holes")
+        if not isinstance(raw_diameters, list):
+            continue
+
+        diameters = {
+            float(value)
+            for value in raw_diameters
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and value >= 0
+            )
+        }
+
+        # An empty list is valid evidence of no detected circular features.
+        # A non-empty list with no valid numeric values is malformed.
+        if not raw_diameters or diameters:
+            valid_ref_dias.append(diameters)
+
+    def safe_history_number(key, default, minimum, maximum=None):
+        try:
+            value = float(hc.get(key, default))
+        except (TypeError, ValueError, OverflowError):
+            return default
+
+        if not math.isfinite(value) or value < minimum:
+            return default
+        if maximum is not None and value > maximum:
+            return default
+        return value
+
+    hole_agreement = safe_history_number(
+        "hole_agreement", 0.8, 0.0, 1.0
+    )
+    hole_tolerance = safe_history_number(
+        "hole_diameter_tolerance", 0.01, 0.0
+    )
+
     for dia in sorted(set(feats["holes"])):
-        if all_ref and dia not in all_ref:
-            ids = ", ".join(d for d, _ in refs)
+        if not valid_ref_dias:
+            break
+
+        supporting_refs = [
+            did
+            for did, reference_features in refs
+            if isinstance(reference_features.get("holes"), list)
+            and any(
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and value >= 0
+                and abs(float(value) - dia) <= hole_tolerance
+                for value in reference_features["holes"]
+            )
+        ]
+
+        support = len(supporting_refs)
+        reference_count = len(valid_ref_dias)
+
+        if support / reference_count < hole_agreement:
+            ids = ", ".join(supporting_refs) or "none"
             out.append(Finding(
-                "SUGGESTION", "H001", "Hole diameter differs from similar approved parts",
-                f"Ø{dia:g} does not appear in any similar approved drawing (refs: {ids}; "
-                f"their hole diameters: {sorted(all_ref)}). The engineer should verify. Do not auto-replace.",
-                evidence=f"refs={ids}"))
+                "SUGGESTION", "H001",
+                "Hole diameter differs from similar approved parts",
+                (
+                    f"Diameter {dia:g} is supported by {support} of "
+                    f"{reference_count} references with valid circular-feature "
+                    f"data (required agreement: {hole_agreement:.0%}; "
+                    f"supporting refs: {ids}). The engineer should verify. "
+                    "Do not auto-replace."
+                ),
+                evidence=(
+                    f"diameter={dia}; support={support}; "
+                    f"reference_count={reference_count}; refs={ids}"
+                ),
+            ))
     mats = {f["material"] for _, f in refs if f.get("material")}
     if feats["material"] and mats and feats["material"] not in mats:
         out.append(Finding("SUGGESTION", "H002", "Material differs from similar parts",

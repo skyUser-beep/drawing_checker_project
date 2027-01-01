@@ -173,6 +173,14 @@ def parse_dimensions(texts, default_unit=None):
                 _ZERO_PADDED_INTEGER.fullmatch(match.group("value")) is not None
                 and not (marker or angle or unit_text or tolerance_text)
             )
+            compound_callout = bool(
+                re.search(
+                    r"\b(?:CSK|COUNTERSINK|COUNTER\s*SINK|"
+                    r"CBORE|COUNTER\s*BORE|SFACE|SPOTFACE)\b",
+                    original_text,
+                    re.IGNORECASE,
+                )
+            )
             predictions.append(
                 DimensionPrediction(
                     value=value,
@@ -190,6 +198,7 @@ def parse_dimensions(texts, default_unit=None):
                         normalization_changed
                         or ambiguous_zero_padding
                         or ambiguous_quantity
+                        or compound_callout
                     ),
                     quantity=quantity,
                     page_number=text_info.page_number,

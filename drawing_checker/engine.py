@@ -198,12 +198,12 @@ def verify(
         for dimension_index, items in associations_by_dimension.items()
         if any(
             item.get("method") in (
-                "direct_leader_feature",
+                "text_leader_to_feature",
                 "dimension_extension_pair",
             )
             and item.get("confidence", 0.0) >= MIN_ASSOCIATION_CONFIDENCE
             and not item.get("review_required", False)
-            and item.get("verified") is not False
+            and item.get("verified") is True
             for item in items
         )
     }
