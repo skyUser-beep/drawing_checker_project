@@ -346,5 +346,3 @@ drawing_checker_project/
 - No trained image classifier or symbol-detector weights are included. Training requires representative local data and independent evaluation.
 - PDF page navigation and page-local text/annotation highlighting are supported where extraction established a source location. Raster PDF geometry remains an uncalibrated candidate and exact geometry highlighting is unavailable when no trustworthy source location exists. No provenance-backed real engineering PDF samples with known ground truth are bundled; current multi-page PDF tests are synthetic technical fixtures and do not establish OCR or engineering-detection accuracy.
 - The repository includes pytest tests under `tests/`; run them with `pytest -q`.
-- The Dockerfile references `requirements-full.txt`, which is absent from the project tree; the container build is therefore not verified.
-
