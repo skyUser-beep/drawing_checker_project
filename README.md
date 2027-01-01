@@ -447,7 +447,3 @@ drawing_checker_project/
 - The Dockerfile references `requirements-full.txt`, which is absent from the project tree; the container build is therefore not verified.
 
 Possible future work (not currently implemented) includes expanding and independently validating the labelled benchmark, wiring image-text overlap detection into the image workflow, adding PDF geometry extraction, and aligning the Docker build with the available dependency files.
-
-## License
-
-No license file was present in the inspected project tree. Check with the project owner before redistributing the code.
