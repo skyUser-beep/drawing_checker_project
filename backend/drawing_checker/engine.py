@@ -380,6 +380,11 @@ def verify(
             cfg,
         )
 
+    from .cleanup import tidy_image_findings
+    findings = tidy_image_findings(data, findings)
+    findings = [f for f in findings if f.code not in ("G018", "G021")]
+    from .real_results import keep_real_findings
+    findings = keep_real_findings(data, findings)
     from .ai.recommendation_engine import generate_recommendations
     findings.extend(generate_recommendations(findings))
 

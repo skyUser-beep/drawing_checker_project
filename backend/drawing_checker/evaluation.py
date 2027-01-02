@@ -47,24 +47,49 @@ def evaluate_suite(folder, cfg=None):
     }
     return rows, summary
 
-
-def acceptance_stats(reviews_db):
-    """Per finding code: reviewed count and the share of findings that engineers kept."""
+def acceptance_stats(reviews_db, user_id):
+    """Return acceptance statistics for one account only."""
     if not os.path.isfile(reviews_db):
         return []
+
     con = sqlite3.connect(reviews_db)
     try:
-        counts = defaultdict(lambda: {"accepted": 0, "corrected": 0, "rejected": 0, "not_applicable": 0, "open": 0})
-        for (payload,) in con.execute("SELECT findings FROM runs"):
+        counts = defaultdict(lambda: {
+            "accepted": 0,
+            "corrected": 0,
+            "rejected": 0,
+            "not_applicable": 0,
+            "open": 0,
+        })
+
+        for (payload,) in con.execute(
+            "SELECT findings FROM runs WHERE user_id = ?",
+            (user_id,),
+        ):
             for finding in json.loads(payload):
-                counts[finding["code"]][finding["status"]] += 1
+                status = finding.get("status", "open")
+                if status in counts[finding["code"]]:
+                    counts[finding["code"]][status] += 1
     finally:
         con.close()
+
     rows = []
     for code, c in sorted(counts.items()):
-        reviewed = c["accepted"] + c["corrected"] + c["rejected"] + c["not_applicable"]
+        reviewed = (
+            c["accepted"] + c["corrected"]
+            + c["rejected"] + c["not_applicable"]
+        )
         kept = c["accepted"] + c["corrected"]
-        rows.append({"code": code, "reviewed": reviewed, "open": c["open"], **{k: c[k] for k in
-                     ("accepted", "corrected", "rejected", "not_applicable")},
-                     "acceptance_rate": kept / reviewed if reviewed else None})
+
+        rows.append({
+            "code": code,
+            "reviewed": reviewed,
+            "open": c["open"],
+            "accepted": c["accepted"],
+            "corrected": c["corrected"],
+            "rejected": c["rejected"],
+            "not_applicable": c["not_applicable"],
+            "acceptance_rate": kept / reviewed if reviewed else None,
+        })
+
     return rows

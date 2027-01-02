@@ -1,11 +1,14 @@
-"""JSON API (FastAPI) for the React frontend.
+﻿"""JSON API (FastAPI) for the React frontend.
 
 Run ``python -m drawing_checker web``: if ``frontend/dist`` exists (built with ``npm run build``)
 the React app and this API are served together on one port; otherwise the original
 server-rendered pages (``webapp.py``) are used. The engine, review store and history database are
 the same ones used by the CLI, desktop app and classic web pages.
 """
+import uuid
 import json
+import time
+import threading
 import math
 import os
 import shutil
@@ -14,11 +17,11 @@ from pathlib import Path
 from typing import Optional
 from pydantic import BaseModel
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Depends
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .auth import add_auth
+from .auth import AuthStore, SESSION_COOKIE, SESSION_LIFETIME
 from . import __version__
 from .ai.dimension_parser import REVIEW_CONFIDENCE
 from .check_outcomes import collect_check_outcomes
@@ -194,9 +197,44 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
     os.makedirs(data_dir, exist_ok=True)
     dist = Path(dist) if dist else DIST
     app = FastAPI(title="Drawing Checker API", version=__version__)
-    add_auth(app)
+    @app.middleware("http")
+    async def verify_request_origin(request: Request, call_next):
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin")
+
+            if origin:
+                expected_origin = (
+                    f"{request.url.scheme}://{request.headers.get('host', '')}"
+                )
+
+                if origin.rstrip("/") != expected_origin.rstrip("/"):
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "Request origin is not allowed."},
+                    )
+
+        return await call_next(request)
     cfg = load_config()
     store = ReviewStore(os.path.join(data_dir, "reviews.db"))
+    auth_store = AuthStore(os.path.join(data_dir, "accounts.db"))
+    login_attempts = {}
+    login_attempts_lock = threading.Lock()
+    login_window = 15 * 60
+    login_max_attempts = 5
+    login_block_time = 15 * 60
+    def require_user(request: Request):
+        account = auth_store.get_session_account(
+            request.cookies.get(SESSION_COOKIE)
+        )
+        if not account:
+            raise HTTPException(401, "Please log in to continue.")
+        return account
+
+    def require_admin(account=Depends(require_user)):
+        if account.get("role") != "admin":
+            raise HTTPException(403, "Administrator access is required.")
+        return account
+
     hist_path = os.path.join(data_dir, "history.db")
     up_dir = os.path.join(data_dir, "uploads")
     pv_dir = os.path.join(data_dir, "previews")
@@ -207,9 +245,110 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         status: str = "open"
         note: str = ""
         reviewer: str = ""
+    class SignupRequest(BaseModel):
+        name: str
+        email: str
+        password: str
 
-    def cache_path(run_id):
-        return Path(pv_dir) / f"{run_id}.json"
+    class LoginRequest(BaseModel):
+        email: str
+        password: str
+
+    @app.post("/api/auth/signup")
+    def signup(body: SignupRequest, response: Response, request: Request):
+        try:
+            account = auth_store.create_account(
+                body.name, body.email, body.password
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+        token, expires = auth_store.create_session(account["id"])
+        response.set_cookie(
+            key=SESSION_COOKIE,
+            value=token,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="lax",
+            max_age=SESSION_LIFETIME,
+            path="/",
+        )
+        return {"account": account}
+
+    @app.post("/api/auth/login")
+    def login(body: LoginRequest, response: Response, request: Request):
+        client_key = request.client.host if request.client else "unknown"
+        now = time.time()
+
+        with login_attempts_lock:
+            attempts = login_attempts.get(client_key, [])
+            attempts = [
+                item for item in attempts
+                if now - item < login_window
+            ]
+
+            if len(attempts) >= login_max_attempts:
+                login_attempts[client_key] = attempts
+                raise HTTPException(
+                    429,
+                    "Too many login attempts. Please try again later.",
+                )
+
+        account = auth_store.authenticate(body.email, body.password)
+
+        if not account:
+            with login_attempts_lock:
+                attempts.append(now)
+                login_attempts[client_key] = attempts
+            raise HTTPException(401, "Email or password is incorrect.")
+
+        with login_attempts_lock:
+            login_attempts.pop(client_key, None)
+
+        token, expires = auth_store.create_session(account["id"])
+        response.set_cookie(
+            key=SESSION_COOKIE,
+            value=token,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="lax",
+            max_age=SESSION_LIFETIME,
+            path="/",
+        )
+        return {"account": account}
+
+    @app.post("/api/auth/logout")
+    def logout(request: Request, response: Response):
+        auth_store.delete_session(request.cookies.get(SESSION_COOKIE))
+        response.delete_cookie(
+            key=SESSION_COOKIE,
+            path="/",
+            httponly=True,
+            samesite="lax",
+        )
+        return {"ok": True}
+
+    @app.get("/api/auth/me")
+    def current_account(request: Request):
+        account = auth_store.get_session_account(
+            request.cookies.get(SESSION_COOKIE)
+        )
+        if not account:
+            raise HTTPException(401, "Not logged in.")
+        return {"account": account}
+
+    def account_upload_dir(user_id):
+        path = Path(up_dir) / str(user_id)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def account_preview_dir(user_id):
+        path = Path(pv_dir) / str(user_id)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def cache_path(run_id, user_id):
+        return account_preview_dir(user_id) / f"{run_id}.json"
 
     @app.get("/api/meta")
     def meta():
@@ -222,7 +361,8 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
     async def check(file: UploadFile = File(...), category: str = Form("default"),
                     use_history: bool = Form(True),
                     image_kind: str = Form("drawing"),
-                    previous: Optional[UploadFile] = File(None)):
+                    previous: Optional[UploadFile] = File(None),
+                    user=Depends(require_user)):
         """Verify an uploaded drawing and store the run.
 
         ``previous`` is an optional earlier revision (DXF). When given, what changed between the two
@@ -235,15 +375,20 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             raise HTTPException(400, f"Unknown category '{category}'.")
         if image_kind not in IMAGE_KINDS:
             raise HTTPException(400, f"Unknown image workflow '{image_kind}'.")
-        name = os.path.basename(file.filename)       # never trust client-supplied directories
+        name = os.path.basename(file.filename or "drawing")
+        user_upload_dir = account_upload_dir(user["id"])
+        user_preview_dir = account_preview_dir(user["id"])
+        stored_name = f"{uuid.uuid4().hex}{extension}"
+        path = str(user_upload_dir / stored_name)
         previous_path = None
         if previous is not None and previous.filename:
             if extension != ".dxf" or os.path.splitext(previous.filename)[1].lower() != ".dxf":
                 raise HTTPException(400, "Revision comparison needs two DXF files.")
-            previous_path = os.path.join(up_dir, "previous_" + os.path.basename(previous.filename))
+            previous_path = str(
+                user_upload_dir / f"previous_{uuid.uuid4().hex}.dxf"
+            )
             with open(previous_path, "wb") as handle:
                 shutil.copyfileobj(previous.file, handle)
-        path = os.path.join(up_dir, name)
         size = 0
         with open(path, "wb") as handle:
             while chunk := await file.read(1024 * 1024):
@@ -268,17 +413,19 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         finally:
             if previous_path and os.path.isfile(previous_path):
                 os.remove(previous_path)           # only needed during the comparison
-        store.apply_remembered(name, findings)
+        store.apply_remembered(name, findings, user_id=user["id"])
         source = path
         if data.source == "dxf" and data.dxf_path and data.dxf_path != path:      # DWG: keep converted DXF
-            source = os.path.join(up_dir, os.path.basename(data.dxf_path))
+            source = str(user_upload_dir / f"{uuid.uuid4().hex}.dxf")
             shutil.copy2(data.dxf_path, source)
         run_id = store.save_run(
-            name, category, findings, source, image_kind=image_kind
+            name, category, findings, source,
+            image_kind=image_kind,
+            user_id=user["id"],
         )
         check_outcomes = outcome_collector.build(data, findings, cfg, category)
         status, message = validation_of(data)
-        cache_path(run_id).write_text(json.dumps({
+        cache_path(run_id, user["id"]).write_text(json.dumps({
             "preview": build_preview(data, findings),
             "image": image_overlay(data, findings)
             if data.source in ("image", "pdf") else None,
@@ -294,24 +441,93 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         }), encoding="utf-8")
         return {"id": run_id, "image_kind": image_kind}
 
+    @app.get("/api/account/dashboard")
+    def account_dashboard(user=Depends(require_user)):
+        """Return account details and private inspection statistics."""
+        recent_runs = []
+
+        for row in store.list_runs(5, user_id=user["id"]):
+            run = store.get_run(row[0], user_id=user["id"])
+            if not run:
+                continue
+
+            run_counts = counts(run["findings"])
+
+            recent_runs.append({
+                "id": row[0],
+                "filename": row[1],
+                "category": row[2],
+                "created": row[3],
+                "signoff": run["signoff"],
+                **run_counts,
+            })
+
+        all_runs = store.list_runs(100000, user_id=user["id"])
+        total_runs = len(all_runs)
+
+        totals = {
+            "errors": 0,
+            "warnings": 0,
+            "suggestions": 0,
+            "total_findings": 0,
+            "resolved": 0,
+            "open": 0,
+        }
+
+        for row in all_runs:
+            run = store.get_run(row[0], user_id=user["id"])
+            if not run:
+                continue
+
+            run_counts = counts(run["findings"])
+            totals["errors"] += run_counts["errors"]
+            totals["warnings"] += run_counts["warnings"]
+            totals["suggestions"] += run_counts["suggestions"]
+            totals["total_findings"] += run_counts["total"]
+            totals["resolved"] += run_counts["resolved"]
+            totals["open"] += run_counts["total"] - run_counts["resolved"]
+
+        return {
+            "account": {
+                "id": user["id"],
+                "name": user["name"],
+                "email": user["email"],
+                "created": user["created"],
+                "role": user["role"],
+            },
+            "statistics": {
+                "total_inspections": total_runs,
+                **totals,
+            },
+            "recent_runs": recent_runs,
+        }
+
     @app.get("/api/runs")
-    def runs():
-        """Recent runs with their open-finding counters."""
+    def runs(user=Depends(require_user)):
+        """Recent runs belonging only to the logged-in account."""
         result = []
-        for row in store.list_runs(100):
-            run = store.get_run(row[0])
-            result.append({"id": row[0], "filename": row[1], "category": row[2], "created": row[3],
-                           "signoff": run["signoff"], "image_kind": run["image_kind"],
-                           **counts(run["findings"])})
+        for row in store.list_runs(100, user_id=user["id"]):
+            run = store.get_run(row[0], user_id=user["id"])
+            if not run:
+                continue
+            result.append({
+                "id": row[0],
+                "filename": row[1],
+                "category": row[2],
+                "created": row[3],
+                "signoff": run["signoff"],
+                "image_kind": run["image_kind"],
+                **counts(run["findings"]),
+            })
         return result
 
     @app.get("/api/runs/{run_id}")
-    def run_detail(run_id: int):
+    def run_detail(run_id: int, user=Depends(require_user)):
         """Everything the run page needs in one response."""
-        run = store.get_run(run_id)
+        run = store.get_run(run_id, user_id=user["id"])
         if not run:
             raise HTTPException(404, "Run not found")
-        path = cache_path(run_id)
+        path = cache_path(run_id, user["id"])
         extra = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
             "preview": {"type": "none", "content": ""}, "image": None, "title_block": {}, "units": "",
             "source_type": "", "n_refs": 0, "notes": [], "validation": {"status": "not_checked", "message": ""},
@@ -324,12 +540,16 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                 "findings": run["findings"], "counts": counts(run["findings"]), **extra}
 
     @app.get("/api/runs/{run_id}/pages/{page_number}.png")
-    def pdf_page_preview(run_id: int, page_number: int):
+    def pdf_page_preview(
+        run_id: int,
+        page_number: int,
+        user=Depends(require_user),
+    ):
         """Render one bounded-size PDF page for page-aware finding navigation."""
-        run = store.get_run(run_id)
+        run = store.get_run(run_id, user_id=user["id"])
         if not run:
             raise HTTPException(404, "Run not found")
-        info_path = cache_path(run_id)
+        info_path = cache_path(run_id, user["id"])
         info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
         if info.get("source_type") != "pdf":
             raise HTTPException(409, "Page previews are available only for PDF runs.")
@@ -354,22 +574,33 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         return Response(content=content, media_type="image/png")
 
     @app.delete("/api/runs/{run_id}")
-    def delete_run(run_id: int):
+    def delete_run(run_id: int, user=Depends(require_user)):
         """Delete a run and its uploaded file (when no other run uses it)."""
-        if not store.get_run(run_id):
+        if not store.get_run(run_id, user_id=user["id"]):
             raise HTTPException(404, "Run not found")
-        source = store.delete_run(run_id)
-        cache_path(run_id).unlink(missing_ok=True)
+
+        source = store.delete_run(run_id, user_id=user["id"])
+        cache_path(run_id, user["id"]).unlink(missing_ok=True)
         if source:
-            source_path, upload_root = os.path.abspath(source), os.path.abspath(up_dir)
+            source_path = os.path.abspath(source)
+            upload_root = os.path.abspath(account_upload_dir(user["id"]))
+
             if os.path.commonpath([upload_root, source_path]) == upload_root:
-                still_used = store.con.execute("SELECT 1 FROM runs WHERE source=? LIMIT 1", (source,)).fetchone()
+                still_used = store.con.execute(
+                    "SELECT 1 FROM runs WHERE source=? AND user_id=? LIMIT 1",
+                    (source, user["id"]),
+                ).fetchone()
+
                 if not still_used and os.path.isfile(source_path):
                     os.remove(source_path)
         return {"ok": True}
 
     @app.post("/api/runs/{run_id}/confirm-drawing")
-    async def confirm_drawing(run_id: int, request: Request):
+    async def confirm_drawing(
+        run_id: int,
+        request: Request,
+        user=Depends(require_user),
+    ):
         """An engineer states that a held-back image IS a 2D drawing; re-run the full analysis.
 
         The automatic screening gate stays the default. This is an explicit, named override that is
@@ -378,7 +609,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         """
         body = await request.json()
         engineer = (body.get("engineer") or "").strip()
-        run = store.get_run(run_id)
+        run = store.get_run(run_id, user_id=user["id"])
         if not run:
             raise HTTPException(404, "Run not found")
         if not engineer:
@@ -387,7 +618,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
             raise HTTPException(409, "Only the 2D drawing workflow can be confirmed manually.")
         if run["signoff"]:
             raise HTTPException(409, "This run is already signed off.")
-        path = cache_path(run_id)
+        path = cache_path(run_id, user["id"])
         info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
         if info is None or info.get("source_type") != "image":
             raise HTTPException(409, "Only image runs can be confirmed manually.")
@@ -404,9 +635,17 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                                                 hist_path, confirmed_by=engineer)
         except Exception as exc:
             raise HTTPException(400, str(exc))
-        store.apply_remembered(run["filename"], findings)
-        store.con.execute("UPDATE runs SET findings=? WHERE id=?",
-                          (json.dumps([f.to_dict() for f in findings]), run_id))
+        store.apply_remembered(
+            run["filename"], findings, user_id=user["id"]
+        )
+        store.con.execute(
+            "UPDATE runs SET findings=? WHERE id=? AND user_id=?",
+            (
+                json.dumps([f.to_dict() for f in findings]),
+                run_id,
+                user["id"],
+            ),
+        )
         store.con.commit()
         status, message = validation_of(data)
         check_outcomes = outcome_collector.build(data, findings, cfg, run["category"])
@@ -424,16 +663,18 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         return {"id": run_id, "validation": status, "counts": counts([f.to_dict() for f in findings])}
     
     @app.get("/api/runs/{run_id}/audit")
-    def audit_history(run_id: int):
+    def audit_history(run_id: int, user=Depends(require_user)):
         """Return the review audit history for one run."""
-        run = store.get_run(run_id)
+        run = store.get_run(run_id, user_id=user["id"])
 
         if not run:
             raise HTTPException(404, "Run not found")
 
         return {
             "run_id": run_id,
-            "history": store.get_audit_history(run_id),
+            "history": store.get_audit_history(
+                run_id, user_id=user["id"]
+            ),
         }
 
     
@@ -442,10 +683,11 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         run_id: int,
         finding_ref: str,
         body: FindingStatusRequest,
+        user=Depends(require_user),
     ):
         """Update a finding using its index or stable finding ID."""
 
-        run = store.get_run(run_id)
+        run = store.get_run(run_id, user_id=user["id"])
         if not run:
             raise HTTPException(404, "Run not found")
 
@@ -474,9 +716,10 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                 body.status,
                 body.note,
                 reviewer=body.reviewer,
+                user_id=user["id"],
             )
 
-            updated_run = store.get_run(run_id)
+            updated_run = store.get_run(run_id, user_id=user["id"])
             updated_finding = next(
                 f for f in updated_run["findings"]
                 if f["finding_id"] == finding["finding_id"]
@@ -498,6 +741,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                         finding_id=updated_finding["finding_id"],
                         page_number=updated_finding.get("page_number"),
                     ),
+                    user_id=user["id"],
                 )
 
         except (ValueError, IndexError) as exc:
@@ -509,10 +753,14 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         }
 
     @app.post("/api/runs/{run_id}/signoff")
-    async def signoff(run_id: int, request: Request):
+    async def signoff(
+        run_id: int,
+        request: Request,
+        user=Depends(require_user),
+    ):
         """Sign off only after every finding is reviewed and any image is confirmed as a drawing."""
         body = await request.json()
-        run = store.get_run(run_id)
+        run = store.get_run(run_id, user_id=user["id"])
         if not run:
             raise HTTPException(404, "Run not found")
         if run["image_kind"] == "cad_inspection":
@@ -521,49 +769,58 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
                 "CAD inspection images require their dedicated manual review workflow; "
                 "2D drawing sign-off is not available.",
             )
-        path = cache_path(run_id)
+        path = cache_path(run_id, user["id"])
         info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
         if info is None:
             raise HTTPException(409, "Validation record is unavailable. Sign-off cannot be verified.")
         if info.get("source_type") == "image" and info["validation"]["status"] != "likely_drawing":
             raise HTTPException(409, "Image validation is not confirmed. Manual review is required before sign-off.")
         try:
-            store.sign_off(run_id, body.get("engineer", ""))
+            store.sign_off(
+                run_id,
+                body.get("engineer", ""),
+                user_id=user["id"],
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc))
-        run = store.get_run(run_id)
+        run = store.get_run(run_id, user_id=user["id"])
         return {"signoff": run["signoff"], "signed_at": run["signed_at"]}
 
     @app.get("/api/runs/{run_id}/report.pdf")
-    def report_pdf(run_id: int):
+    def report_pdf(run_id: int, user=Depends(require_user)):
         """The current state of a run (including review decisions) as a PDF."""
-        run = store.get_run(run_id)
+        run = store.get_run(run_id, user_id=user["id"])
         if not run:
             raise HTTPException(404, "Run not found")
-        path = cache_path(run_id)
+        path = cache_path(run_id, user["id"])
         info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        out = Path(pv_dir) / f"{run_id}.pdf"
+        out = account_preview_dir(user["id"]) / f"{run_id}.pdf"
         build_pdf(str(out), title=run["filename"], category=run["category"], findings=run["findings"],
                   preview=info.get("preview"), title_block=info.get("title_block"), units=info.get("units", ""),
                   signoff=run["signoff"], source_type=info.get("source_type", ""),
                   check_outcomes=info.get("check_outcomes"),
-                  audit_history=store.get_audit_history(run_id),
+                  audit_history=store.get_audit_history(
+                      run_id, user_id=user["id"]
+                  ),
                   history_matches=info.get("history_matches"))
         stem = os.path.splitext(os.path.basename(run["filename"]))[0] or "drawing"
         return FileResponse(out, media_type="application/pdf", filename=f"{stem}_report.pdf")
 
     @app.get("/api/metrics/acceptance")
-    def acceptance():
-        """How often engineers kept each finding code (accepted or corrected) versus dismissed it."""
-        return acceptance_stats(os.path.join(data_dir, "reviews.db"))
+    def acceptance(user=Depends(require_user)):
+        """Acceptance statistics for the logged-in account."""
+        return acceptance_stats(
+            os.path.join(data_dir, "reviews.db"),
+            user["id"],
+        )
 
     @app.get("/api/history")
-    def history():
+    def history(user=Depends(require_user)):
         """Approved reference drawings."""
         return [d for d in HistoryDB(hist_path).list() if d["approved"]]
 
     @app.post("/api/history")
-    async def history_add(file: UploadFile = File(...), drawing_id: str = Form(...), category: str = Form(...)):
+    async def history_add(file: UploadFile = File(...), drawing_id: str = Form(...), category: str = Form(...), user=Depends(require_admin)):
         """Add an approved DXF drawing to the history database."""
         if category not in CATEGORY_IDS or not drawing_id.strip():
             raise HTTPException(400, "A drawing ID and a valid category are required.")
@@ -580,7 +837,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
         return {"id": drawing_id.strip()}
 
     @app.delete("/api/history/{drawing_id}")
-    def history_delete(drawing_id: str):
+    def history_delete(drawing_id: str, user=Depends(require_admin)):
         """Remove an approved reference drawing."""
         if not HistoryDB(hist_path).delete(drawing_id):
             raise HTTPException(404, "Not found")
@@ -612,3 +869,11 @@ def serve(host="127.0.0.1", port=8000, data_dir=DATA_DIR):
     import uvicorn
     print(f"React app + API: http://{host}:{port}   (API docs: http://{host}:{port}/docs)")
     uvicorn.run(create_api_app(data_dir), host=host, port=port)
+
+
+
+
+
+
+
+

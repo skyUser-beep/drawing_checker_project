@@ -3,9 +3,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api.js";
 import { useToast } from "../components/Toast.jsx";
 import { Pill } from "../components/ui.jsx";
+import { useAuth } from "../components/AuthContext.jsx";
 
 export default function History() {
   const toast = useToast();
+  const { account } = useAuth();
+  const isAdmin = account?.role === "admin";
 
   const [meta, setMeta] = useState(null);
   const [items, setItems] = useState(null);
@@ -147,6 +150,7 @@ export default function History() {
       </div>
 
       {/* ADD DRAWING */}
+      {isAdmin && (
       <form className="card" onSubmit={add} style={{ marginBottom: 28 }}>
         <div style={{ marginBottom: 18 }}>
           <h2 style={{ marginBottom: 5 }}>Add approved drawing</h2>
@@ -211,12 +215,14 @@ export default function History() {
           </button>
         </div>
       </form>
+      )}
 
       {/* LIBRARY */}
       <div style={{ marginBottom: 14 }}>
         <h2 style={{ marginBottom: 5 }}>Your drawing library</h2>
         <p className="hint">
-          Search, filter and manage your approved drawings.
+          Browse and search shared approved drawings.
+          {isAdmin && " You can also manage approved references."}
         </p>
       </div>
 
@@ -296,7 +302,7 @@ export default function History() {
                     <th>Drawing ID</th>
                     <th>Category</th>
                     <th>Status</th>
-                    <th>Action</th>
+                    {isAdmin && <th>Action</th>}
                   </tr>
                 </thead>
 
@@ -307,13 +313,17 @@ export default function History() {
                       <td><Pill>{categoryName(d.category)}</Pill></td>
                       <td><Pill tone="ok">Approved</Pill></td>
                       <td>
-                        <button
-                          type="button"
-                          className="btn sm danger"
-                          onClick={() => remove(d.id)}
-                        >
-                          Remove
-                        </button>
+                        {isAdmin && (
+                          <td>
+                            <button
+                            type="button"
+                            className="btn sm danger"
+                            onClick={() => remove(d.id)}
+                            >
+                              Remove
+                            </button>
+                          </td>
+                        )}
                       </td>
                     </tr>
                   ))}

@@ -31,7 +31,7 @@ public class DrawingCheck
             doc.Database.DxfOut(stem + ".dxf", 16, DwgVersion.AC1027); // copy; DWG unchanged
             var info = new ProcessStartInfo(Path.Combine(project, @"venv\Scripts\python.exe"),
                 $"-m drawing_checker.send \"{stem}.dxf\" --category {category}")
-                { WorkingDirectory = project, UseShellExecute = false, CreateNoWindow = true,
+                { WorkingDirectory = Path.Combine(project, "backend"), UseShellExecute = false, CreateNoWindow = true,
                   RedirectStandardError = true };
             info.EnvironmentVariables["PYTHONPATH"] = Path.Combine(project, "backend");
             using (Process p = Process.Start(info))

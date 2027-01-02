@@ -1,4 +1,4 @@
-"""Conservative analysis of repeated circular CAD features.
+﻿"""Conservative analysis of repeated circular CAD features.
 
 A DXF CIRCLE does not by itself prove that the feature is a hole. This module
 therefore reports grouped circular features as review suggestions only; it
@@ -21,6 +21,9 @@ def _finite_circle(circle) -> bool:
 
 
 def _nearest_neighbor_distances(centers):
+    centers = [getattr(c, 'center', c) for c in centers]
+    centers = [getattr(c, 'center', c) for c in centers]
+    centers = [getattr(c, 'center', c) for c in centers]
     distances = []
     for index, first in enumerate(centers):
         others = [
