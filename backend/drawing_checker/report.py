@@ -4,7 +4,7 @@ from pathlib import Path
 import ezdxf
 from ezdxf import path as ezpath
 from datetime import datetime
-from .ui import shell, esc
+from .report_layout import shell, esc
 from .ai.dimension_parser import REVIEW_CONFIDENCE
 from .ai.image_validator import classifier_fallback_notice
 from .geometry import attach_geometry_highlights
@@ -304,41 +304,6 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
             nav=interactive,
         )
     
-    cad_dimension_rows = "".join(
-        "<tr>"
-        f"<td>{esc(d.dtype)}</td>"
-        f"<td>{esc(f'{d.measurement:g}' if d.measurement is not None else '—')}</td>"
-        f"<td>{esc(d.display_text or '—')}</td>"
-        f"<td>{esc(d.entity_handle or '—')}</td>"
-        "</tr>"
-        for d in data.dims
-    )
-
-    cad_dimensions_section = ""
-    if data.source == "dxf" and cad_dimension_rows:
-        cad_dimensions_section = f"""
-        <div class="card">
-            <h2>CAD dimensions</h2>
-            <div class="scroll-x">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Type</th>
-                            <th>Geometry measurement</th>
-                            <th>Rendered annotation</th>
-                            <th>Entity handle</th>
-                        </tr>
-                    </thead>
-                    <tbody>{cad_dimension_rows}</tbody>
-                </table>
-            </div>
-            <div class="hint">
-                Geometry measurements are extracted from CAD dimension entities.
-                Rendered annotations may differ because of dimension style settings
-                such as DIMLFAC. This table does not constitute engineering approval.
-            </div>
-        </div>
-        """
     # OCR extracted text (image input only)
     ocr_section = ""
 
@@ -772,7 +737,6 @@ def build_html(data, findings, n_refs, category, run_id=None, signoff=None,
    <button class='btn sm' onclick='fit()'>Fit</button>
    <button class='btn sm' onclick='setZoom(zoom*1.25)'>+</button></div>
   <div class='vp' id='vp'><div class='vp-inner fit' id='vi'>{preview}</div></div>
-  {cad_dimensions_section}
   {ocr_section}
   <div class='hint'>Click a marker or a finding to locate it. Ctrl + scroll to zoom.</div>
  </section>

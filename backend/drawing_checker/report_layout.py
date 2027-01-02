@@ -184,36 +184,14 @@ def esc(s):
     """Escape dynamic text so drawing names and findings render as plain text."""
     return html.escape(str(s))
 
+
 def shell(title, body, active="", nav=True, script="", wide=False):
     """Wrap page content in the shared HTML shell."""
-    links = "".join(
-        f"<a href='{h}' class='{'on' if k == active else ''}'>{t}</a>"
-        for h, t, k in NAV
-    )
-
-    logout_button = """
-    <form action="/logout" method="post" style="display:inline;margin-left:auto">
-        <button class="btn sm" type="submit">Logout</button>
-    </form>
-    """
-
-    bar = (
-        f"<div class='topbar'><div class='in'>"
-        f"<a class='brand' href='/'>{LOGO}<span class='bt'>Drawing Checker</span></a>"
-        f"<nav class='nav'>{links}</nav>"
-        f"{logout_button}"
-        f"</div></div>"
-    ) if nav else (
-        f"<div class='topbar'><div class='in'>"
-        f"<span class='brand'>{LOGO}<span class='bt'>Drawing Checker</span></span>"
-        f"</div></div>"
-    )
-
-    return (
-        f"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        f"<title>{esc(title)}</title><link rel='icon' href=\"{FAVICON}\">"
-        f"<style>{CSS}</style></head><body>{bar}"
-        f"<main class='wrap'>{body}</main>"
-        f"<script>{TOAST_JS}{script}</script></body></html>"
-    )
+    links = "".join(f"<a href='{h}' class='{'on' if k == active else ''}'>{t}</a>" for h, t, k in NAV)
+    bar = (f"<div class='topbar'><div class='in'><a class='brand' href='/'>{LOGO}<span class='bt'>Drawing Checker</span></a>"
+           f"<nav class='nav'>{links}</nav></div></div>") if nav else \
+          (f"<div class='topbar'><div class='in'><span class='brand'>{LOGO}<span class='bt'>Drawing Checker</span></span></div></div>")
+    return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{esc(title)}</title><link rel='icon' href=\"{FAVICON}\"><style>{CSS}</style></head><body>{bar}"
+            f"<main class='wrap'>{body}</main><script>{TOAST_JS}{script}</script></body></html>")

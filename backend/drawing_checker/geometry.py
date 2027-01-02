@@ -3449,3 +3449,5 @@ def run_geometry(data, cfg, category):
     disabled = set(cfg.get("disabled_checks") or [])
     out = [item for item in out if item.code not in disabled]
     return out
+
+

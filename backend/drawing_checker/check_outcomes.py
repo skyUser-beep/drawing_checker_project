@@ -218,7 +218,10 @@ class CheckOutcomeCollector:
                     else all_finding_counts.get(code, 0)
                 )
 
-            if code == "G025" and not finding_count and data.source != "dxf":
+            if code in (cfg.get("disabled_checks") or []):
+                status = "skipped"
+                reason = "Turned off in standards.yaml (disabled_checks)."
+            elif code == "G025" and not finding_count and data.source != "dxf":
                 status = "not_applicable"
                 reason = "Dimension extraction completeness applies only to DXF input."
             elif code == "G025" and not finding_count and code not in self._single:

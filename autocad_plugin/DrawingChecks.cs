@@ -30,12 +30,16 @@ public class DrawingCheck
             string stem = Path.Combine(Path.GetTempPath(), "dc_" + Guid.NewGuid().ToString("N"));
             doc.Database.DxfOut(stem + ".dxf", 16, DwgVersion.AC1027); // copy; DWG unchanged
             var info = new ProcessStartInfo(Path.Combine(project, @"venv\Scripts\python.exe"),
-                $"-m drawing_checker check \"{stem}.dxf\" --category {category} --out \"{stem}.html\"")
-                { WorkingDirectory = project, UseShellExecute = false, CreateNoWindow = true };
-            using (Process p = Process.Start(info)) p.WaitForExit();
-            if (File.Exists(stem + ".html"))
-                Process.Start(new ProcessStartInfo(stem + ".html") { UseShellExecute = true });
-            else ed.WriteMessage("\nCheck failed: no report was created.");
+                $"-m drawing_checker.send \"{stem}.dxf\" --category {category}")
+                { WorkingDirectory = project, UseShellExecute = false, CreateNoWindow = true,
+                  RedirectStandardError = true };
+            info.EnvironmentVariables["PYTHONPATH"] = Path.Combine(project, "backend");
+            using (Process p = Process.Start(info))
+            {
+                string error = p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                if (p.ExitCode != 0) ed.WriteMessage("\nCheck failed: " + error);
+            }
         }
         catch (System.Exception ex) { ed.WriteMessage("\nError: " + ex.Message); }
     }

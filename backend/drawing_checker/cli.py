@@ -98,9 +98,8 @@ def main(argv=None):
     s = sub.add_parser("make-sample", help="create demo DXF files")
     s.add_argument("--dir", default="samples")
 
-    w = sub.add_parser("web", help="start the web app (http://127.0.0.1:8000): React UI when built, else classic pages")
+    w = sub.add_parser("web", help="start the web app (http://127.0.0.1:8000): JSON API + built React UI")
     w.add_argument("--host", default="127.0.0.1"); w.add_argument("--port", type=int, default=8000)
-    w.add_argument("--classic", action="store_true", help="force the original server-rendered pages")
 
     sub.add_parser("gui", help="start the desktop app (needs PySide6)")
 
@@ -255,10 +254,7 @@ def main(argv=None):
             print(f"\nSummary: {os.path.join(args.out_dir, 'summary.csv')}")
 
         elif args.cmd == "web":
-            if args.classic:
-                from .webapp import serve
-            else:
-                from .api import serve        # React + JSON API (falls back to classic if not built)
+            from .api import serve        # React + JSON API (falls back to classic if not built)
             serve(args.host, args.port)
 
         elif args.cmd == "gui":

@@ -32,7 +32,7 @@ from .report_pdf import build_pdf
 from .review import STATUSES, ReviewStore
 
 DATA_DIR = os.environ.get("DC_DATA_DIR", "data")
-DIST = Path(os.environ.get("DC_FRONTEND_DIST") or Path(__file__).resolve().parent.parent / "frontend" / "dist")
+DIST = Path(os.environ.get("DC_FRONTEND_DIST") or Path(__file__).resolve().parent.parent.parent / "frontend" / "dist")
 MAX_UPLOAD_MB = 100
 IMAGE_KINDS = ("drawing", "cad_inspection")
 CATEGORIES = [
@@ -608,13 +608,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
 
 
 def serve(host="127.0.0.1", port=8000, data_dir=DATA_DIR):
-    """Start React + API when the frontend is built, else fall back to the classic pages."""
+    """Start the JSON API; it also serves the built React frontend."""
     import uvicorn
-    if (DIST / "index.html").exists():
-        print(f"React app + API: http://{host}:{port}   (API docs: http://{host}:{port}/docs)")
-        uvicorn.run(create_api_app(data_dir), host=host, port=port)
-    else:
-        print("frontend/dist not found (run `cd frontend && npm install && npm run build`). "
-              "Starting the classic web pages instead.")
-        from .webapp import serve as classic
-        classic(host, port)
+    print(f"React app + API: http://{host}:{port}   (API docs: http://{host}:{port}/docs)")
+    uvicorn.run(create_api_app(data_dir), host=host, port=port)
