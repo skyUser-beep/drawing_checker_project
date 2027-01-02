@@ -13,6 +13,6 @@ python -m drawing_checker make-sample
 
 echo.
 echo Setup done.
-echo Try: run_gui.bat or run_web.bat
+echo run_web.bat
 pause
 
