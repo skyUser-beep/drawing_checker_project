@@ -19,3 +19,11 @@ benchmarks/dxf_suite/
 /samples/
 # Reference drawings - do not upload to GitHub
 benchmarks/reference_drawings/
+
+# AutoCAD plugin build files
+autocad_plugin/bin/
+autocad_plugin/obj/
+
+# .NET build files
+**/bin/
+**/obj/
