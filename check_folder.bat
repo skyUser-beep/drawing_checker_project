@@ -1,4 +1,5 @@
 @echo off
+set PYTHONPATH=%~dp0backend
 REM Usage: check_folder.bat C:\path\to\drawings plate
 REM Checks every .dxf/.dwg/.pdf in the folder; reports go to .\reports
 call venv\Scripts\activate
