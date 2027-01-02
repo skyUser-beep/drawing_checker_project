@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "dgSpecHash": "SlNvstYz1Go=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\PLC\\Downloads\\drawing_checker_project\\autocad_plugin\\DrawingCheck.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\PLC\\.nuget\\packages\\autocad.net\\26.0.0\\autocad.net.26.0.0.nupkg.sha512",
+    "C:\\Users\\PLC\\.nuget\\packages\\autocad.net.core\\26.0.0\\autocad.net.core.26.0.0.nupkg.sha512",
+    "C:\\Users\\PLC\\.nuget\\packages\\autocad.net.model\\26.0.0\\autocad.net.model.26.0.0.nupkg.sha512"
+  ],
+  "logs": []
+}

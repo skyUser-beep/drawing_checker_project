@@ -18,6 +18,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .auth import add_auth
 from . import __version__
 from .ai.dimension_parser import REVIEW_CONFIDENCE
 from .check_outcomes import collect_check_outcomes
@@ -193,6 +194,7 @@ def create_api_app(data_dir=DATA_DIR, dist=None):
     os.makedirs(data_dir, exist_ok=True)
     dist = Path(dist) if dist else DIST
     app = FastAPI(title="Drawing Checker API", version=__version__)
+    add_auth(app)
     cfg = load_config()
     store = ReviewStore(os.path.join(data_dir, "reviews.db"))
     hist_path = os.path.join(data_dir, "history.db")

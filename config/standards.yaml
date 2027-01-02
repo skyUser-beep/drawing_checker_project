@@ -125,3 +125,6 @@ hole_intelligence:
   enabled: true
   diameter_tolerance: 0.01
   min_group_count: 2
+
+# Checks to silence (title blocks and dimensions normally sit outside the outline).
+disabled_checks: [G018, G021]

@@ -590,6 +590,9 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
 
             elif t == "LWPOLYLINE":
                 points = list(e.get_points("xyb"))
+                closed = bool(e.closed)
+                if len(points) > 3 and math.dist(points[0][:2], points[-1][:2]) <= 1e-6:
+                    points, closed = points[:-1], True
                 
                 data.polylines.append(
                     PolylineInfo(
@@ -597,7 +600,7 @@ def extract(path, outline_layers=("OUTLINE", "0", "VISIBLE")) -> DrawingData:
                             (float(p[0]), float(p[1]))
                             for p in points
                             ],
-                            closed=bool(e.closed),
+                            closed=closed,
                             bulges=[
                                 float(p[2])
                                 for p in points

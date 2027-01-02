@@ -2390,7 +2390,11 @@ def run_geometry(data, cfg, category):
                 > dim_tol
             )
 
-            if points_match and measurements_differ:
+            # X and Y dimensions between the same two points are not a conflict.
+            gap = abs((d.angle or 0.0) - (previous.angle or 0.0)) % 180
+            same_direction = min(gap, 180 - gap) <= 0.5
+
+            if points_match and same_direction and measurements_differ:
                 out.append(Finding(
                     "WARNING",
                     "G019",
@@ -3442,6 +3446,6 @@ def run_geometry(data, cfg, category):
                     ),
                 ))
 
+    disabled = set(cfg.get("disabled_checks") or [])
+    out = [item for item in out if item.code not in disabled]
     return out
-
-

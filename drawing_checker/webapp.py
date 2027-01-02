@@ -3,6 +3,7 @@ import os, shutil, tempfile
 from datetime import datetime
 from fastapi import FastAPI, File, Form, UploadFile, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from .auth import add_auth
 from .engine import load_config, verify, load_drawing, SUPPORTED
 from .history import HistoryDB
 from .extractor import extract
@@ -48,6 +49,7 @@ def create_app(data_dir=DATA_DIR):
     """Create the FastAPI app and its local storage connections."""
     os.makedirs(data_dir, exist_ok=True)
     app = FastAPI(title="Drawing Checker")
+    add_auth(app)
     cfg = load_config()
     store = ReviewStore(os.path.join(data_dir, "reviews.db"))
     hist_path = os.path.join(data_dir, "history.db")

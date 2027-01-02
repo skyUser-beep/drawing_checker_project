@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY requirements.txt requirements-full.txt ./
+COPY requirements.txt ./
 RUN pip install --no-cache-dir ezdxf PyYAML fastapi uvicorn python-multipart pymupdf pytesseract Pillow opencv-python-headless
 COPY . .
 ENV DC_DATA_DIR=/data
